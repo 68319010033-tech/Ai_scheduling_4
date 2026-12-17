@@ -172,13 +172,13 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
         <p class="section-label">{{ tr('เงื่อนไขบังคับทุกทีม', 'MANDATORY HARD CONSTRAINTS') }}</p>
         <h2 class="mt-0.5 text-lg font-bold">H1 – H10</h2>
         <ul class="mt-3 space-y-2 text-xs">
-          <li v-for="rule in HARD_CONSTRAINTS_META" :key="rule.code" class="flex gap-2.5 rounded-xl border border-slate-200 p-2.5">
-            <span class="shrink-0 rounded-lg bg-primary-50 px-2 py-0.5 font-mono font-bold text-primary-700">
+          <li v-for="rule in HARD_CONSTRAINTS_META" :key="rule.code" class="flex items-start gap-3 rounded-xl border border-slate-200 p-3">
+            <span class="inline-flex h-7 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-50 font-mono text-xs font-bold text-primary-700">
               {{ rule.code }}
             </span>
-            <div>
+            <div class="min-w-0">
               <p class="font-bold text-slate-800">{{ tr(rule.titleTh, rule.titleEn) }}</p>
-              <p class="text-slate-600">{{ tr(rule.descTh, rule.descEn) }}</p>
+              <p class="mt-0.5 text-slate-600">{{ tr(rule.descTh, rule.descEn) }}</p>
             </div>
           </li>
         </ul>
@@ -188,11 +188,11 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
         <p class="section-label">{{ tr('เงื่อนไขพิเศษ จับสลาก 2 จาก 5 ข้อ', 'SPECIAL CONSTRAINTS (DRAW 2 OF 5)') }}</p>
         <h2 class="mt-0.5 text-lg font-bold">A – E</h2>
         <ul class="mt-3 space-y-2 text-xs">
-          <li v-for="rule in SPECIAL_CONSTRAINTS_META" :key="rule.code" class="flex gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/35 p-3">
-            <span class="shrink-0 rounded-lg bg-primary-700 px-2.5 py-0.5 font-mono font-bold text-white">
+          <li v-for="rule in SPECIAL_CONSTRAINTS_META" :key="rule.code" class="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/35 p-3.5">
+            <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary-700 font-mono text-sm font-bold text-white">
               {{ rule.code }}
             </span>
-            <div>
+            <div class="min-w-0">
               <p class="font-bold text-slate-800">{{ tr(rule.titleTh, rule.titleEn) }}</p>
               <p class="mt-0.5 text-slate-600">{{ tr(rule.descTh, rule.descEn) }}</p>
             </div>

@@ -233,10 +233,12 @@ async function handleDeleteSaved(snap) {
           <div
             v-for="r in HARD_CONSTRAINTS_META"
             :key="r.code"
-            class="flex gap-2 rounded-xl border border-emerald-200/70 bg-white p-2.5 text-xs"
+            class="flex items-start gap-2.5 rounded-xl border border-emerald-200/70 bg-white p-2.5 text-xs"
           >
-            <span class="shrink-0 font-mono font-bold text-primary-700">{{ r.code }}</span>
-            <div>
+            <span class="inline-flex h-6 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-50 font-mono text-[11px] font-bold text-primary-700">
+              {{ r.code }}
+            </span>
+            <div class="min-w-0">
               <p class="font-bold text-slate-800">{{ tr(r.titleTh, r.titleEn) }}</p>
               <p class="text-slate-600">{{ tr(r.descTh, r.descEn) }}</p>
             </div>
