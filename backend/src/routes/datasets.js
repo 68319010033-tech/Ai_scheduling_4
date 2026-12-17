@@ -12,6 +12,14 @@ import {
   getTemplatesList,
   listSamples,
 } from '../lib/samples.js'
+import {
+  buildExcelInputWorkbookBuffer,
+  buildZipInputBuffer,
+  extractFilesFromMultipart,
+  optionalMultipartMiddleware,
+  parseBooleanField,
+  tablesObjectToCsvFiles,
+} from '../lib/uploadIngestor.js'
 
 function datasetSummaryDto(record) {
   return {
@@ -20,6 +28,7 @@ function datasetSummaryDto(record) {
     name: record.name,
     description: record.description || '',
     sourceType: record.sourceType || 'upload',
+    detectedFormat: record.detectedFormat || 'json_csv',
     sampleId: record.sampleId || null,
     version: record.version,
     summary: record.summary,
@@ -30,13 +39,82 @@ function datasetSummaryDto(record) {
   }
 }
 
+async function resolveIncomingDatasetFiles(req) {
+  // 1. Multipart form-data (.csv x7, .xlsx, .zip, or .json)
+  if (Array.isArray(req.files) && req.files.length > 0) {
+    const extracted = await extractFilesFromMultipart(req.files)
+    return {
+      rawFiles: extracted.files,
+      sourceType: 'upload',
+      detectedFormat: extracted.detectedFormat,
+      sampleId: null,
+      defaultName: extracted.sourceFilename
+        ? `Imported (${extracted.sourceFilename})`
+        : 'Imported Dataset',
+    }
+  }
+
+  // 2. JSON body with structured table arrays: { tables: { teacher: [...], ... } }
+  if (req.body?.tables && typeof req.body.tables === 'object') {
+    return {
+      rawFiles: tablesObjectToCsvFiles(req.body.tables),
+      sourceType: 'upload',
+      detectedFormat: 'json_tables',
+      sampleId: null,
+      defaultName: 'Imported JSON Dataset',
+    }
+  }
+
+  // 3. JSON body with 7 CSV strings: { files: { teacher: "...", ... } }
+  if (req.body?.files && typeof req.body.files === 'object') {
+    return {
+      rawFiles: req.body.files,
+      sourceType: 'upload',
+      detectedFormat: 'json_csv',
+      sampleId: null,
+      defaultName: 'Imported Dataset',
+    }
+  }
+
+  // 4. Built-in sampleId: small | medium | large | data_a
+  if (req.body?.sampleId) {
+    const bundle = getSampleBundle(req.body.sampleId)
+    if (!bundle) {
+      throw new AppError(404, 'SAMPLE_NOT_FOUND', `Unknown sampleId: ${req.body.sampleId}`)
+    }
+    return {
+      rawFiles: bundle.files,
+      sourceType: 'sample',
+      detectedFormat: 'sample',
+      sampleId: bundle.id,
+      defaultName: bundle.name,
+    }
+  }
+
+  throw new AppError(
+    400,
+    'MISSING_FILES',
+    'Provide files (7 CSVs), tables (JSON arrays), sampleId, or multipart upload (.csv/.xlsx/.zip/.json)'
+  )
+}
+
 export function createDatasetsRouter({ store, requireAuth }) {
   const router = express.Router()
 
-  // Public: CSV templates (7 input files + output_template + CLEANSING_LOG_TEMPLATE)
-  router.get('/templates', (req, res) => {
+  // Public: CSV templates + multi-sheet Excel input template (?format=xlsx)
+  router.get('/templates', async (req, res) => {
     const file = req.query.file ? String(req.query.file) : null
     const format = String(req.query.format || 'json').toLowerCase()
+
+    if (!file && (format === 'xlsx' || format === 'excel')) {
+      const buf = await buildExcelInputWorkbookBuffer(null)
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      )
+      res.setHeader('Content-Disposition', 'attachment; filename="ai60_input_template.xlsx"')
+      return res.send(buf)
+    }
 
     if (file) {
       const tpl = getTemplateByKey(file)
@@ -51,7 +129,10 @@ export function createDatasetsRouter({ store, requireAuth }) {
       return res.json({ template: tpl })
     }
 
-    res.json({ templates: getTemplatesList() })
+    res.json({
+      templates: getTemplatesList(),
+      excelTemplateUrl: '/api/datasets/templates?format=xlsx',
+    })
   })
 
   // Public: Built-in Small / Medium / Large / DATA_A sample catalog
@@ -59,12 +140,31 @@ export function createDatasetsRouter({ store, requireAuth }) {
     res.json({ samples: listSamples() })
   })
 
-  // Public: Fetch sample raw CSVs + live preview audit
-  router.get('/samples/:sampleId', (req, res) => {
+  // Public: Fetch sample raw CSVs + live preview audit (or download as ?format=xlsx or ?format=zip)
+  router.get('/samples/:sampleId', async (req, res) => {
     const bundle = getSampleBundle(req.params.sampleId)
     if (!bundle) {
       throw new AppError(404, 'SAMPLE_NOT_FOUND', `Unknown sample dataset: ${req.params.sampleId}`)
     }
+
+    const format = String(req.query.format || 'json').toLowerCase()
+    if (format === 'xlsx' || format === 'excel') {
+      const buf = await buildExcelInputWorkbookBuffer(bundle.files)
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      )
+      res.setHeader('Content-Disposition', `attachment; filename="${bundle.id}_dataset.xlsx"`)
+      return res.send(buf)
+    }
+
+    if (format === 'zip') {
+      const buf = await buildZipInputBuffer(bundle.files, bundle.id.toUpperCase())
+      res.setHeader('Content-Type', 'application/zip')
+      res.setHeader('Content-Disposition', `attachment; filename="${bundle.id}_dataset.zip"`)
+      return res.send(buf)
+    }
+
     const autoCleanse = String(req.query.autoCleanse ?? 'true').toLowerCase() !== 'false'
     const audit = parseAndAuditDataset(bundle.files, { autoCleanse })
     res.json({
@@ -86,27 +186,15 @@ export function createDatasetsRouter({ store, requireAuth }) {
     })
   })
 
-  // Auth required below
-  router.post('/preview', requireAuth, (req, res) => {
-    const autoCleanse = req.body?.autoCleanse !== false
-    let rawFiles = req.body?.files
-
-    if (!rawFiles && req.body?.sampleId) {
-      const bundle = getSampleBundle(req.body.sampleId)
-      if (!bundle) {
-        throw new AppError(404, 'SAMPLE_NOT_FOUND', `Unknown sampleId: ${req.body.sampleId}`)
-      }
-      rawFiles = bundle.files
-    }
-
-    if (!rawFiles || typeof rawFiles !== 'object') {
-      throw new AppError(400, 'MISSING_FILES', 'Provide files object (7 CSV strings) or sampleId')
-    }
-
+  // Auth required below — supports JSON OR multipart/form-data (.csv/.xlsx/.zip/.json)
+  router.post('/preview', requireAuth, optionalMultipartMiddleware, async (req, res) => {
+    const autoCleanse = parseBooleanField(req.body?.autoCleanse, true)
+    const { rawFiles, detectedFormat } = await resolveIncomingDatasetFiles(req)
     const audit = parseAndAuditDataset(rawFiles, { autoCleanse })
     res.json({
       ok: audit.ok,
       autoCleanse,
+      detectedFormat,
       summary: audit.summary,
       diagnostics: audit.diagnostics,
       cleansingLog: audit.cleansingLog,
@@ -115,27 +203,78 @@ export function createDatasetsRouter({ store, requireAuth }) {
     })
   })
 
-  router.post('/', requireAuth, async (req, res) => {
-    const autoCleanse = req.body?.autoCleanse !== false
-    let rawFiles = req.body?.files
-    let sourceType = 'upload'
-    let sampleId = null
-    let defaultName = 'Imported Dataset'
+  // Unified multipart/JSON upload endpoint (supports mode=preview|commit, default commit)
+  router.post('/upload', requireAuth, optionalMultipartMiddleware, async (req, res) => {
+    const mode = String(req.body?.mode || req.query.mode || 'commit').trim().toLowerCase()
+    if (mode !== 'preview' && mode !== 'commit') {
+      throw new AppError(400, 'INVALID_MODE', "mode must be 'preview' or 'commit'")
+    }
+    const autoCleanse = parseBooleanField(req.body?.autoCleanse, true)
+    const { rawFiles, sourceType, detectedFormat, sampleId, defaultName } =
+      await resolveIncomingDatasetFiles(req)
 
-    if (!rawFiles && req.body?.sampleId) {
-      const bundle = getSampleBundle(req.body.sampleId)
-      if (!bundle) {
-        throw new AppError(404, 'SAMPLE_NOT_FOUND', `Unknown sampleId: ${req.body.sampleId}`)
-      }
-      rawFiles = bundle.files
-      sourceType = 'sample'
-      sampleId = bundle.id
-      defaultName = bundle.name
+    const audit = parseAndAuditDataset(rawFiles, { autoCleanse })
+    if (mode === 'preview') {
+      return res.json({
+        ok: audit.ok,
+        mode: 'preview',
+        autoCleanse,
+        detectedFormat,
+        summary: audit.summary,
+        diagnostics: audit.diagnostics,
+        cleansingLog: audit.cleansingLog,
+        warnings: audit.warnings,
+        errors: audit.errors,
+      })
     }
 
-    if (!rawFiles || typeof rawFiles !== 'object') {
-      throw new AppError(400, 'MISSING_FILES', 'Provide files object (7 CSV strings) or sampleId')
+    if (!audit.ok) {
+      throw new AppError(422, 'INVALID_DATASET', 'Dataset validation failed with blocking errors', {
+        detectedFormat,
+        errors: audit.errors,
+        warnings: audit.warnings,
+        cleansingLog: audit.cleansingLog,
+      })
     }
+
+    const name = String(req.body?.name || defaultName).trim().slice(0, 160)
+    const description = String(req.body?.description || '').trim().slice(0, 500)
+    const now = new Date().toISOString()
+    const record = {
+      id: `ds_${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      ownerId: req.user.id,
+      name,
+      description,
+      sourceType,
+      detectedFormat,
+      sampleId,
+      version: 1,
+      data: audit.data,
+      summary: audit.summary,
+      diagnostics: audit.diagnostics,
+      cleansingLog: audit.cleansingLog,
+      warnings: audit.warnings,
+      cleanedCsvFiles: audit.cleanedCsvFiles,
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    await store.set('datasets', record.id, record)
+
+    res.status(201).json({
+      mode: 'commit',
+      detectedFormat,
+      dataset: datasetSummaryDto(record),
+      cleansingLog: record.cleansingLog,
+      warnings: record.warnings,
+    })
+  })
+
+  router.post('/', requireAuth, optionalMultipartMiddleware, async (req, res) => {
+    const autoCleanse = parseBooleanField(req.body?.autoCleanse, true)
+    const { rawFiles, sourceType, detectedFormat, sampleId, defaultName } =
+      await resolveIncomingDatasetFiles(req)
 
     const name = String(req.body?.name || defaultName).trim().slice(0, 160)
     const description = String(req.body?.description || '').trim().slice(0, 500)
@@ -143,6 +282,7 @@ export function createDatasetsRouter({ store, requireAuth }) {
     const audit = parseAndAuditDataset(rawFiles, { autoCleanse })
     if (!audit.ok) {
       throw new AppError(422, 'INVALID_DATASET', 'Dataset validation failed with blocking errors', {
+        detectedFormat,
         errors: audit.errors,
         warnings: audit.warnings,
         cleansingLog: audit.cleansingLog,
@@ -156,6 +296,7 @@ export function createDatasetsRouter({ store, requireAuth }) {
       name,
       description,
       sourceType,
+      detectedFormat,
       sampleId,
       version: 1,
       data: audit.data,
@@ -173,6 +314,7 @@ export function createDatasetsRouter({ store, requireAuth }) {
 
     res.status(201).json({
       dataset: datasetSummaryDto(record),
+      detectedFormat,
       cleansingLog: record.cleansingLog,
       warnings: record.warnings,
     })
@@ -247,9 +389,12 @@ export function createDatasetsRouter({ store, requireAuth }) {
       record.description = String(req.body.description).trim().slice(0, 500)
     }
 
-    if (req.body?.files) {
-      const autoCleanse = req.body?.autoCleanse !== false
-      const audit = parseAndAuditDataset(req.body.files, { autoCleanse })
+    if (req.body?.files || req.body?.tables) {
+      const autoCleanse = parseBooleanField(req.body?.autoCleanse, true)
+      const incomingFiles = req.body?.tables
+        ? tablesObjectToCsvFiles(req.body.tables)
+        : req.body.files
+      const audit = parseAndAuditDataset(incomingFiles, { autoCleanse })
       if (!audit.ok) {
         throw new AppError(422, 'INVALID_DATASET', 'Updated dataset failed validation', {
           errors: audit.errors,

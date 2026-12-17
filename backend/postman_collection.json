@@ -50,6 +50,13 @@
           }
         },
         {
+          "name": "Download Multi-Sheet Excel Input Template (.xlsx)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/templates?format=xlsx"
+          }
+        },
+        {
           "name": "List Built-In Samples (Small/Medium/Large/DATA_A)",
           "request": {
             "method": "GET",
@@ -61,6 +68,20 @@
           "request": {
             "method": "GET",
             "url": "{{baseUrl}}/api/datasets/samples/data_a?autoCleanse=true"
+          }
+        },
+        {
+          "name": "Download Official DATA_A as Excel (.xlsx)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/samples/data_a?format=xlsx"
+          }
+        },
+        {
+          "name": "Download Official DATA_A as ZIP (.zip)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/samples/data_a?format=zip"
           }
         }
       ]
@@ -164,6 +185,37 @@
               "raw": "{\n  \"sampleId\": \"data_a\",\n  \"autoCleanse\": true\n}"
             },
             "url": "{{baseUrl}}/api/datasets/preview"
+          }
+        },
+        {
+          "name": "Upload Multi-Format File (.xlsx / .zip / .json / 7x .csv)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.dataset?.id) pm.collectionVariables.set('datasetId', json.dataset.id);",
+                  "  if (json.dataset?.version) pm.collectionVariables.set('datasetVersion', String(json.dataset.version));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "mode", "value": "commit", "type": "text" },
+                { "key": "name", "value": "Uploaded Multi-Format Dataset", "type": "text" },
+                { "key": "autoCleanse", "value": "true", "type": "text" },
+                { "key": "file", "type": "file", "src": [] }
+              ]
+            },
+            "url": "{{baseUrl}}/api/datasets/upload"
           }
         },
         {
