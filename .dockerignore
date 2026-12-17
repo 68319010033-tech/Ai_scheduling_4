@@ -1,0 +1,17 @@
+.git
+.gitignore
+**/node_modules
+frontend/dist
+**/.env
+**/.env.*
+!**/.env.example
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/*.log
+coverage
+backend/test
+backend/scripts
+docs
+README.md
