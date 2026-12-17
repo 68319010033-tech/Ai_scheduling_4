@@ -124,12 +124,20 @@ async function handleMoveBlock({ moves, allowSoftOverride = false }) {
   }
 }
 
-function handleSplitBlock(entriesInSpan) {
-  ws.splitScheduleBlock(entriesInSpan)
+function handleSplitBlock(payload) {
+  if (Array.isArray(payload)) {
+    ws.splitScheduleBlock(payload)
+    return
+  }
+  ws.splitScheduleBlock(payload?.entriesInSpan || [], payload?.cutAfterPeriod ?? null)
 }
 
-function handleMergeBlock(entry) {
-  ws.mergeScheduleAdjacent(entry)
+function handleMergeBlock(payload) {
+  if (payload && Object.hasOwn(payload, 'entry')) {
+    ws.mergeScheduleAdjacent(payload.entry, payload.mergeAfterPeriod ?? null)
+    return
+  }
+  ws.mergeScheduleAdjacent(payload)
 }
 
 function handleMergeAll() {

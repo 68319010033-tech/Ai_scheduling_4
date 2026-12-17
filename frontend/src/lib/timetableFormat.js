@@ -206,6 +206,8 @@ export function buildGridMatrix(entityEntries, timeslots, mergeOrOptions = true)
         coveredPeriods: covered,
         canSplit: span > 1,
         canMerge: false,
+        canMergeLeft: false,
+        canMergeRight: false,
       })
       i += span
     }
@@ -231,6 +233,8 @@ export function buildGridMatrix(entityEntries, timeslots, mergeOrOptions = true)
         next.coveredPeriods[0] === curEnd + 1 &&
         curEnd !== 4 // P4 -> P6 crosses lunch P5
 
+      cur.canMergeLeft = canMergePrev
+      cur.canMergeRight = canMergeNext
       cur.canMerge = canMergePrev || canMergeNext
     }
 
