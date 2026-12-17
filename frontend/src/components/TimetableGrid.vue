@@ -1,11 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { GripVertical, Lock, Move } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { AlertCircle, CheckCircle2, Columns2, Lock, Move, Scissors, X } from 'lucide-vue-next'
 import { isDark, tr } from '../lib/preferences'
 import { DAY_LABELS } from '../lib/schemas'
-import { evaluateMoveTarget } from '../lib/mockSolver'
+import { evaluateBlockMoveTarget } from '../lib/mockSolver'
 import { buildGridMatrix, getLessonChipVars } from '../lib/timetableFormat'
 import { useWorkspaceStore } from '../stores/workspace'
+
+const HOLD_DELAY_MS = 350
+const HOLD_MOVE_CANCEL_PX = 8
 
 const props = defineProps({
   entity: { type: Object, required: true },
@@ -13,37 +16,126 @@ const props = defineProps({
   entries: { type: Array, default: () => [] },
   allEntries: { type: Array, default: () => [] },
   formalMode: { type: Boolean, default: false },
-  mergeAdjacent: { type: Boolean, default: true },
-  editMode: { type: Boolean, default: false },
+  toolMode: { type: String, default: 'normal' }, // 'normal' | 'split' | 'merge'
+  splitBreaks: { type: Array, default: () => [] },
   activeFilter: { type: String, default: 'all' },
   capturingPng: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['move-entry', 'inspect-lesson'])
+const emit = defineEmits([
+  'move-block',
+  'split-block',
+  'merge-block',
+  'merge-all',
+  'cancel-tool',
+  'inspect-lesson',
+])
 
 const ws = useWorkspaceStore()
 const gridRootRef = ref(null)
-const selectedEntry = ref(null)
+const tableWrapRef = ref(null)
 
-const effectiveMerge = computed(() => props.mergeAdjacent && !props.editMode)
+// Press-and-hold / drag-to-move state
+const movingEntries = ref([])
+const isDragging = ref(false)
+const pressingKey = ref('')
+const pointerPos = ref({ x: 0, y: 0 })
+const hoveredTarget = ref(null) // { day, period } | null
+const moveFeedback = ref(null) // { th, en } | null
+
+let holdTimer = null
+let feedbackTimer = null
+let suppressNextClick = false
+let suppressTimer = null
+let holdOriginPos = { x: 0, y: 0 }
+let latestHoldPos = { x: 0, y: 0 }
 
 const matrix = computed(() =>
-  buildGridMatrix(props.entries, ws.datasets.timeslot, effectiveMerge.value),
+  buildGridMatrix(props.entries, ws.datasets.timeslot, {
+    mergeAdjacent: true,
+    splitBreaks: props.splitBreaks,
+  }),
 )
 
+const isMoving = computed(() => movingEntries.value.length > 0)
+const movingPrimary = computed(() => movingEntries.value[0] || null)
+const movingIdSet = computed(() => new Set(movingEntries.value.map((e) => e.id)))
+const movingSpan = computed(() => movingEntries.value.length)
+
+const hasSplittableCells = computed(() =>
+  matrix.value.rows.some((row) => row.cells.some((c) => c.canSplit)),
+)
+const hasMergeableCells = computed(() =>
+  matrix.value.rows.some((row) => row.cells.some((c) => c.canMerge)),
+)
+
+// Evaluate every (day, period) across the grid while moving a 1..N period block
 const evaluationCache = computed(() => {
   const map = new Map()
-  if (!props.editMode || !selectedEntry.value) return map
+  if (!isMoving.value) return map
   for (const row of matrix.value.rows) {
-    for (const cell of row.cells) {
+    for (const pInfo of matrix.value.periods) {
       map.set(
-        `${row.day}:${cell.period}`,
-        evaluateMoveTarget(props.allEntries, selectedEntry.value, row.day, cell.period, ws),
+        `${row.day}:${pInfo.period}`,
+        evaluateBlockMoveTarget(props.allEntries, movingEntries.value, row.day, pInfo.period, ws),
       )
     }
   }
   return map
 })
+
+const hoveredEval = computed(() => {
+  if (!isMoving.value || !hoveredTarget.value) return null
+  return getSlotEval(hoveredTarget.value.day, hoveredTarget.value.period)
+})
+
+const hoveredPreviewKeys = computed(() => {
+  const set = new Set()
+  if (!hoveredTarget.value || !hoveredEval.value) return set
+  if (hoveredEval.value.valid && Array.isArray(hoveredEval.value.targetPeriods)) {
+    for (const p of hoveredEval.value.targetPeriods) {
+      set.add(`${hoveredTarget.value.day}:${p}`)
+    }
+  } else if (!hoveredEval.value.isOrigin) {
+    set.add(`${hoveredTarget.value.day}:${hoveredTarget.value.period}`)
+  }
+  return set
+})
+
+function getSlotEval(day, period) {
+  return evaluationCache.value.get(`${day}:${period}`) || null
+}
+
+function isOriginCell(cell) {
+  if (!isMoving.value || !cell.entry) return false
+  return cell.entriesInSpan.some((e) => movingIdSet.value.has(e.id))
+}
+
+function isHoveredPreviewCell(row, cell) {
+  if (hoveredPreviewKeys.value.size === 0) return false
+  return cell.coveredPeriods.some((p) => hoveredPreviewKeys.value.has(`${row.day}:${p}`))
+}
+
+function isValidEmptyTarget(row, cell) {
+  if (!isMoving.value || cell.entry || cell.period === 5) return false
+  return Boolean(getSlotEval(row.day, cell.period)?.valid)
+}
+
+function line1Text(entry) {
+  return entry?.subject_id || ''
+}
+
+function line2Text(entry) {
+  if (!entry) return ''
+  if (props.mode === 'teacher') return entry.group_name || entry.group_id || ''
+  return entry.teacher_name || entry.teacher_id || ''
+}
+
+function line3Text(entry) {
+  if (!entry) return ''
+  if (props.mode === 'room') return entry.group_name || entry.group_id || ''
+  return entry.room_name || entry.room_id || ''
+}
 
 function matchesFilter(entry) {
   if (!entry) return true
@@ -57,102 +149,286 @@ function matchesFilter(entry) {
   return true
 }
 
-function getSlotEval(day, period) {
-  return evaluationCache.value.get(`${day}:${period}`) || null
+function showFeedback(th, en) {
+  if (!th && !en) return
+  moveFeedback.value = { th: th || en, en: en || th }
+  if (feedbackTimer) clearTimeout(feedbackTimer)
+  feedbackTimer = setTimeout(() => {
+    moveFeedback.value = null
+    feedbackTimer = null
+  }, 3600)
 }
 
-function getEntriesInCell(cell) {
-  if (!cell.entry) return []
-  const periodSet = new Set(cell.coveredPeriods || [cell.period])
-  return props.entries
-    .filter((e) => e.day === cell.day && periodSet.has(Number(e.period)))
-    .sort((a, b) => Number(a.period) - Number(b.period))
+function clearHoldPending() {
+  if (holdTimer) {
+    clearTimeout(holdTimer)
+    holdTimer = null
+  }
+  pressingKey.value = ''
+  window.removeEventListener('pointermove', onHoldWaitMove)
+  window.removeEventListener('pointerup', onHoldWaitEnd)
+  window.removeEventListener('pointercancel', onHoldWaitEnd)
 }
 
-function handleCellClick(row, cell) {
-  // Normal view mode: clicking a scheduled cell opens the Lesson Detail Modal
-  if (!props.editMode) {
-    if (cell.entry) {
-      emit('inspect-lesson', {
-        day: row.day,
-        entry: cell.entry,
-        coveredPeriods: cell.coveredPeriods,
-        entriesInSpan: getEntriesInCell(cell),
+function detachDragListeners() {
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', onDragEnd)
+  window.removeEventListener('pointercancel', onDragCancel)
+}
+
+function cancelPickup() {
+  clearHoldPending()
+  detachDragListeners()
+  window.removeEventListener('keydown', onEscapeKey)
+  movingEntries.value = []
+  isDragging.value = false
+  hoveredTarget.value = null
+}
+
+function armClickSuppression() {
+  suppressNextClick = true
+  if (suppressTimer) clearTimeout(suppressTimer)
+  suppressTimer = setTimeout(() => {
+    suppressNextClick = false
+    suppressTimer = null
+  }, 260)
+}
+
+function resolveSlotFromPoint(clientX, clientY) {
+  const el = document.elementFromPoint(clientX, clientY)
+  const td = el?.closest?.('td[data-slot-day][data-slot-period]')
+  if (!td) return null
+  const day = td.getAttribute('data-slot-day')
+  const startPeriod = Number(td.getAttribute('data-slot-period'))
+  const span = Math.max(1, Number(td.getAttribute('data-slot-span') || 1))
+  if (span > 1) {
+    const rect = td.getBoundingClientRect()
+    const ratio = rect.width > 0 ? (clientX - rect.left) / rect.width : 0
+    const offset = Math.min(span - 1, Math.max(0, Math.floor(ratio * span)))
+    return { day, period: startPeriod + offset }
+  }
+  return { day, period: startPeriod }
+}
+
+function onHoldWaitMove(event) {
+  latestHoldPos = { x: event.clientX, y: event.clientY }
+  const dist = Math.hypot(event.clientX - holdOriginPos.x, event.clientY - holdOriginPos.y)
+  if (dist > HOLD_MOVE_CANCEL_PX) {
+    clearHoldPending()
+  }
+}
+
+function onHoldWaitEnd() {
+  clearHoldPending()
+}
+
+function onEscapeKey(event) {
+  if (event.key === 'Escape') {
+    cancelPickup()
+  }
+}
+
+function startPickup(cell) {
+  clearHoldPending()
+  if (!cell?.entry || !cell.entriesInSpan?.length) return
+  armClickSuppression()
+  movingEntries.value = [...cell.entriesInSpan]
+  isDragging.value = true
+  pointerPos.value = { ...latestHoldPos }
+  hoveredTarget.value = { day: cell.day, period: cell.period }
+  moveFeedback.value = null
+  try {
+    navigator.vibrate?.(15)
+  } catch {
+    /* ignore */
+  }
+  window.addEventListener('pointermove', onDragMove, { passive: true })
+  window.addEventListener('pointerup', onDragEnd)
+  window.addEventListener('pointercancel', onDragCancel)
+  window.addEventListener('keydown', onEscapeKey)
+}
+
+function handleCellPointerDown(event, row, cell) {
+  if (props.capturingPng || props.toolMode !== 'normal') return
+  if (!cell.entry) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  // If already in click-to-place pickup mode, let click handle placement/cancel
+  if (isMoving.value && !isDragging.value) return
+
+  clearHoldPending()
+  pressingKey.value = `${row.day}:${cell.period}`
+  holdOriginPos = { x: event.clientX, y: event.clientY }
+  latestHoldPos = { x: event.clientX, y: event.clientY }
+
+  window.addEventListener('pointermove', onHoldWaitMove, { passive: true })
+  window.addEventListener('pointerup', onHoldWaitEnd)
+  window.addEventListener('pointercancel', onHoldWaitEnd)
+
+  holdTimer = setTimeout(() => {
+    startPickup(cell)
+  }, HOLD_DELAY_MS)
+}
+
+function onDragMove(event) {
+  pointerPos.value = { x: event.clientX, y: event.clientY }
+  hoveredTarget.value = resolveSlotFromPoint(event.clientX, event.clientY)
+}
+
+function onDragEnd(event) {
+  detachDragListeners()
+  armClickSuppression()
+
+  const target = resolveSlotFromPoint(event.clientX, event.clientY) || hoveredTarget.value
+  isDragging.value = false
+
+  if (!target) {
+    cancelPickup()
+    return
+  }
+
+  const check = getSlotEval(target.day, target.period)
+  if (check?.isOrigin) {
+    // User held and released in place -> stay picked up for easy click-to-place (e.g., trackpad)
+    hoveredTarget.value = null
+    return
+  }
+
+  if (check?.valid) {
+    emit('move-block', {
+      moves: check.targetSlots,
+      allowSoftOverride: movingEntries.value.length === 1,
+    })
+    cancelPickup()
+    return
+  }
+
+  showFeedback(check?.reasonTh, check?.reasonEn)
+  cancelPickup()
+}
+
+function onDragCancel() {
+  cancelPickup()
+}
+
+function handleCellClick(event, row, cell) {
+  if (suppressNextClick) {
+    suppressNextClick = false
+    return
+  }
+
+  // Click-to-place mode (after hold-and-release on origin)
+  if (isMoving.value && !isDragging.value) {
+    if (isOriginCell(cell)) {
+      cancelPickup()
+      return
+    }
+    const targetFromClick =
+      event?.clientX !== undefined && cell.colspan > 1
+        ? resolveSlotFromPoint(event.clientX, event.clientY)
+        : null
+    const targetDay = targetFromClick?.day || row.day
+    const targetPeriod = targetFromClick?.period || cell.period
+    const check = getSlotEval(targetDay, targetPeriod)
+    if (check?.valid) {
+      emit('move-block', {
+        moves: check.targetSlots,
+        allowSoftOverride: movingEntries.value.length === 1,
       })
+      cancelPickup()
+    } else if (check?.isOrigin) {
+      cancelPickup()
+    } else {
+      showFeedback(check?.reasonTh, check?.reasonEn)
     }
     return
   }
 
-  // Interactive Move Mode
-  if (!selectedEntry.value) {
-    if (cell.entry) selectedEntry.value = cell.entry
+  // Split Mode: click a merged block to split it into 1-period cells
+  if (props.toolMode === 'split') {
+    if (cell.entry && cell.canSplit) {
+      emit('split-block', cell.entriesInSpan)
+    }
     return
   }
 
-  if (selectedEntry.value.id === cell.entry?.id) {
-    selectedEntry.value = null
+  // Merge Mode: click a split cell to re-merge adjacent identical periods
+  if (props.toolMode === 'merge') {
+    if (cell.entry && cell.canMerge) {
+      emit('merge-block', cell.entry)
+    }
     return
   }
 
-  const check = getSlotEval(row.day, cell.period)
-  if (check?.valid) {
-    emit('move-entry', {
-      entryId: selectedEntry.value.id,
+  // Normal click: open Lesson Detail Modal
+  if (cell.entry) {
+    emit('inspect-lesson', {
       day: row.day,
-      period: cell.period,
-      roomId: check.roomId,
-      timeslotId: check.timeslotId,
+      entry: cell.entry,
+      coveredPeriods: cell.coveredPeriods,
+      entriesInSpan: cell.entriesInSpan,
+      canSplit: cell.canSplit,
+      canMerge: cell.canMerge,
     })
-    selectedEntry.value = null
-  } else if (cell.entry) {
-    selectedEntry.value = cell.entry
   }
 }
 
 function handleCellKeydown(event, row, cell) {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
-    handleCellClick(row, cell)
+    handleCellClick(null, row, cell)
   }
 }
 
-function handleDragStart(entry) {
-  if (!props.editMode || !entry) return
-  selectedEntry.value = entry
-}
-
-function handleDrop(day, period) {
-  if (!props.editMode || !selectedEntry.value) return
-  const check = getSlotEval(day, period)
-  if (check?.valid) {
-    emit('move-entry', {
-      entryId: selectedEntry.value.id,
-      day,
-      period,
-      roomId: check.roomId,
-      timeslotId: check.timeslotId,
-    })
+function handleCellMouseEnter(row, cell) {
+  if (isMoving.value && !isDragging.value) {
+    hoveredTarget.value = { day: row.day, period: cell.period }
   }
-  selectedEntry.value = null
 }
 
-function cancelSelection() {
-  selectedEntry.value = null
+function handleCellMouseLeave() {
+  if (isMoving.value && !isDragging.value) {
+    hoveredTarget.value = null
+  }
 }
 
-defineExpose({ gridRootRef, cancelSelection })
+function formatDayShort(day) {
+  return tr(DAY_LABELS[day]?.th || day, DAY_LABELS[day]?.en || day)
+}
+
+function formatHoverRange() {
+  if (!hoveredTarget.value || !hoveredEval.value) return ''
+  const dayLabel = formatDayShort(hoveredTarget.value.day)
+  if (hoveredEval.value.valid && hoveredEval.value.targetPeriods?.length > 1) {
+    const first = hoveredEval.value.targetPeriods[0]
+    const last = hoveredEval.value.targetPeriods[hoveredEval.value.targetPeriods.length - 1]
+    return tr(`${dayLabel} คาบ ${first}–${last}`, `${dayLabel} P${first}–${last}`)
+  }
+  return tr(`${dayLabel} คาบ ${hoveredTarget.value.period}`, `${dayLabel} P${hoveredTarget.value.period}`)
+}
+
+watch(
+  () => [props.toolMode, props.mode, props.entity?.id],
+  () => {
+    cancelPickup()
+  },
+)
+
+onBeforeUnmount(() => {
+  cancelPickup()
+  if (feedbackTimer) clearTimeout(feedbackTimer)
+  if (suppressTimer) clearTimeout(suppressTimer)
+})
+
+defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
 </script>
 
 <template>
   <div
     ref="gridRootRef"
     class="overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"
-    :class="{
-      'timetable-formal paper-surface': formalMode,
-      'capturing-png': capturingPng,
-    }"
+    :class="{ 'timetable-formal paper-surface': formalMode }"
   >
-    <!-- Document Header -->
+    <!-- Document Header (Shown on screen only; excluded from full-bleed PNG export) -->
     <div class="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-3">
       <div>
         <p class="text-xs font-bold uppercase tracking-wider text-primary-700">
@@ -172,180 +448,394 @@ defineExpose({ gridRootRef, cancelSelection })
       </div>
     </div>
 
-    <!-- Interactive Move Mode Hint -->
+    <!-- Split Tool Hint Banner -->
     <div
-      v-if="editMode && !capturingPng"
-      class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900"
+      v-if="toolMode === 'split' && !capturingPng"
+      class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900"
     >
       <div class="flex items-center gap-2">
-        <Move class="size-4 shrink-0 text-primary-700" />
-        <span v-if="!selectedEntry">
-          {{ tr('โหมดย้ายคาบ (ตรวจสดตาม H2–H9 และ A–E): คลิกหรือลากช่องวิชาเพื่อดูช่องว่างสีเขียวและช่องชนสีแดง', 'Move Mode (live H2–H9 & A–E checks): Click or drag any lesson cell to highlight valid (emerald) vs blocked (red) slots.') }}
+        <Scissors class="size-4 shrink-0" />
+        <span v-if="hasSplittableCells">
+          {{
+            tr(
+              'โหมดตัดแบ่งคาบ: คลิกที่ช่องวิชาที่รวมคาบอยู่ (มีไอคอนกรรไกร) เพื่อแยกออกเป็นคาบเดี่ยว แล้วกดค้างเพื่อย้ายแยกได้อิสระ',
+              'Split Mode: Click any merged multi-period block (scissors icon) to split it into single periods so you can move them independently.',
+            )
+          }}
         </span>
-        <span v-else class="font-semibold">
-          {{ tr(`กำลังย้าย: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — คลิกช่องสีเขียวเพื่อวาง`, `Moving: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — Click a green slot to drop`) }}
+        <span v-else>
+          {{
+            tr(
+              'ไม่มีคาบที่รวมกันอยู่ในตารางนี้ (ทุกวิชาถูกแยกเป็นคาบเดี่ยวแล้ว)',
+              'No merged blocks available to split in this timetable.',
+            )
+          }}
         </span>
       </div>
       <button
-        v-if="selectedEntry"
         type="button"
-        class="cursor-pointer rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
-        @click="cancelSelection"
+        class="cursor-pointer rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+        @click="emit('cancel-tool')"
       >
-        {{ tr('ยกเลิกการเลือก', 'Cancel Selection') }}
+        {{ tr('เสร็จสิ้น', 'Done') }}
       </button>
     </div>
 
-    <!-- Flush 10-Period Table Grid -->
-    <div class="overflow-x-auto rounded-xl border border-slate-300">
-      <table class="w-full min-w-[960px] table-fixed border-collapse font-table text-xs">
-        <thead>
-          <tr class="bg-slate-100 text-slate-700">
-            <th class="w-24 border-b border-r border-slate-300 px-2.5 py-2.5 text-left font-bold">
-              {{ tr('วัน / คาบ', 'Day / Period') }}
-            </th>
-            <th
-              v-for="(p, pIdx) in matrix.periods"
-              :key="p.period"
-              class="border-b border-slate-300 px-1.5 py-2 text-center font-bold"
-              :class="[
-                pIdx < matrix.periods.length - 1 ? 'border-r' : '',
-                p.period === 5 ? 'bg-slate-200/60' : '',
-              ]"
-            >
-              <div>{{ tr(`คาบ ${p.period}`, `P${p.period}`) }}</div>
-              <div class="text-[10px] font-normal text-slate-500">
-                {{ p.start }}–{{ p.end }}
-              </div>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="(row, rIdx) in matrix.rows"
-            :key="row.day"
-            :class="rIdx < matrix.rows.length - 1 ? 'border-b border-slate-300' : ''"
-          >
-            <th class="border-r border-slate-300 bg-slate-50 px-2.5 py-3 text-left font-bold text-slate-700">
-              {{ tr(DAY_LABELS[row.day]?.th || row.day, DAY_LABELS[row.day]?.en || row.day) }}
-            </th>
+    <!-- Merge Tool Hint Banner -->
+    <div
+      v-if="toolMode === 'merge' && !capturingPng"
+      class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-900"
+    >
+      <div class="flex items-center gap-2">
+        <Columns2 class="size-4 shrink-0" />
+        <span v-if="hasMergeableCells">
+          {{
+            tr(
+              'โหมดรวมคาบ: คลิกที่คาบวิชาที่ติดกัน (มีไอคอนรวมคาบ) เพื่อรวมกลับเป็นบล็อกเดียวกัน',
+              'Merge Mode: Click any adjacent split lesson cell (merge icon) to re-merge matching consecutive periods.',
+            )
+          }}
+        </span>
+        <span v-else>
+          {{
+            tr(
+              'คาบที่เหมือนกันและติดกันในตารางนี้ถูกรวมเรียบร้อยแล้ว',
+              'All matching adjacent periods in this timetable are already merged.',
+            )
+          }}
+        </span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button
+          v-if="splitBreaks.length > 0"
+          type="button"
+          class="cursor-pointer rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+          @click="emit('merge-all')"
+        >
+          {{ tr('รวมทั้งหมดกลับคืน', 'Merge All') }}
+        </button>
+        <button
+          type="button"
+          class="cursor-pointer rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+          @click="emit('cancel-tool')"
+        >
+          {{ tr('เสร็จสิ้น', 'Done') }}
+        </button>
+      </div>
+    </div>
 
-            <td
-              v-for="(cell, cIdx) in row.cells"
-              :key="`${row.day}-${cell.period}`"
-              :colspan="cell.colspan"
-              :draggable="editMode && Boolean(cell.entry)"
-              :tabindex="cell.entry || (editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid) ? 0 : -1"
-              :role="cell.entry ? 'button' : undefined"
-              :aria-label="
-                cell.entry
-                  ? tr(
-                      `ดูรายละเอียด ${cell.entry.subject_id} ${cell.entry.subject_name} ห้อง ${cell.entry.room_id}`,
-                      `View details for ${cell.entry.subject_id} ${cell.entry.subject_name} Room ${cell.entry.room_id}`,
-                    )
-                  : undefined
-              "
-              class="timetable-cell h-[86px] p-0 align-top transition-colors"
-              :class="[
-                cIdx < row.cells.length - 1 ? 'border-r border-slate-300' : '',
-                cell.entry
-                  ? formalMode || capturingPng
-                    ? 'bg-white text-slate-950'
-                    : 'colorful-cell'
-                  : cell.period === 5
-                    ? 'bg-slate-100/75'
-                    : 'bg-white',
-                cell.entry && !editMode ? 'cursor-pointer hover:brightness-95' : '',
-                cell.entry && editMode ? 'cursor-grab active:cursor-grabbing' : '',
-                cell.entry && !matchesFilter(cell.entry) ? 'opacity-25' : '',
-                selectedEntry?.id === cell.entry?.id ? 'ring-2 ring-inset ring-primary-700' : '',
-                editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid
-                  ? 'cursor-pointer !bg-emerald-100/80 ring-2 ring-inset ring-emerald-500'
-                  : '',
-                editMode &&
-                selectedEntry &&
-                !getSlotEval(row.day, cell.period)?.valid &&
-                !getSlotEval(row.day, cell.period)?.isOrigin
-                  ? '!bg-red-50/75'
-                  : '',
-              ]"
-              :style="cell.entry && !formalMode && !capturingPng ? getLessonChipVars(cell.entry.subject_id, isDark) : {}"
-              :title="
-                editMode && selectedEntry && getSlotEval(row.day, cell.period)
-                  ? tr(getSlotEval(row.day, cell.period).reasonTh, getSlotEval(row.day, cell.period).reasonEn)
-                  : cell.entry
-                    ? tr('คลิกเพื่อดูรายละเอียดคาบเรียน', 'Click to view lesson details')
-                    : ''
-              "
-              @click="handleCellClick(row, cell)"
-              @keydown="handleCellKeydown($event, row, cell)"
-              @dragstart="handleDragStart(cell.entry)"
-              @dragover.prevent
-              @drop.prevent="handleDrop(row.day, cell.period)"
-            >
-              <!-- Flush Cell Content (No inner card border/padding gap) -->
-              <div
-                v-if="cell.entry"
-                class="flex h-full w-full flex-col justify-between px-2.5 py-2"
+    <!-- Active Press-and-Hold Move Banner -->
+    <div
+      v-if="isMoving && !capturingPng"
+      class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-xs text-slate-800"
+    >
+      <div class="flex items-center gap-2">
+        <Move class="size-4 shrink-0 text-primary-700" />
+        <span class="font-semibold">
+          {{
+            tr(
+              `กำลังย้าย: ${movingPrimary.subject_id} (${movingSpan} คาบ) — ${isDragging ? 'ลากปล่อยที่ช่องว่างสีเขียวที่ต้องการ' : 'คลิกช่องว่างสีเขียวเพื่อวาง หรือกด Esc เพื่อยกเลิก'}`,
+              `Moving: ${movingPrimary.subject_id} (${movingSpan} period${movingSpan > 1 ? 's' : ''}) — ${isDragging ? 'Release over a valid green slot' : 'Click a valid green slot to place, or press Esc to cancel'}`,
+            )
+          }}
+        </span>
+      </div>
+      <button
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        @click="cancelPickup"
+      >
+        <X class="size-3.5" />
+        <span>{{ tr('ยกเลิก', 'Cancel') }}</span>
+      </button>
+    </div>
+
+    <!-- Inline Move Conflict Notice -->
+    <div
+      v-if="moveFeedback && !isMoving && !capturingPng"
+      class="mb-3 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-800"
+    >
+      <div class="flex items-center gap-2">
+        <AlertCircle class="size-4 shrink-0" />
+        <span>{{ tr(`วางไม่ได้: ${moveFeedback.th}`, `Cannot place: ${moveFeedback.en}`) }}</span>
+      </div>
+      <button
+        type="button"
+        class="cursor-pointer rounded p-0.5 text-red-700 hover:bg-red-100"
+        :aria-label="tr('ปิดข้อความแจ้งเตือน', 'Dismiss notice')"
+        @click="moveFeedback = null"
+      >
+        <X class="size-3.5" />
+      </button>
+    </div>
+
+    <!-- Pure Full-Bleed Sharp Square Timetable (Only this inner wrapper is captured for PNG) -->
+    <div class="overflow-x-auto">
+      <div
+        ref="tableWrapRef"
+        class="timetable-square-wrap inline-block min-w-full bg-white"
+        :class="{
+          'timetable-formal paper-surface': formalMode,
+          'capturing-png paper-surface': capturingPng,
+        }"
+      >
+        <table class="timetable-square-table w-full min-w-[960px] table-fixed border-collapse font-table text-xs">
+          <thead>
+            <tr class="bg-slate-100 text-slate-900">
+              <th class="w-24 px-2 py-2.5 text-center font-bold">
+                {{ tr('วัน/เวลา', 'Day/Time') }}
+              </th>
+              <th
+                v-for="p in matrix.periods"
+                :key="p.period"
+                class="px-1 py-2 text-center"
+                :class="p.period === 5 ? 'bg-slate-200/55' : ''"
               >
-                <div class="flex items-start justify-between gap-1">
-                  <span class="font-mono text-[11px] font-bold leading-tight">
-                    {{ cell.entry.subject_id }}
-                  </span>
-                  <div class="flex items-center gap-0.5">
-                    <Lock v-if="cell.entry.isPinned" class="size-3 opacity-75" />
-                    <GripVertical v-if="editMode && !capturingPng" class="size-3.5 opacity-60" />
+                <div class="text-[11px] font-medium tabular-nums leading-tight">
+                  {{ p.start }}–{{ p.end }}
+                </div>
+                <div class="mt-0.5 text-xs font-bold tabular-nums leading-tight">
+                  {{ p.period }}
+                </div>
+              </th>
+            </tr>
+          </thead>
+
+          <tbody>
+            <tr v-for="row in matrix.rows" :key="row.day">
+              <th class="bg-slate-50 px-2 py-3 text-center font-bold text-slate-900">
+                {{ tr(DAY_LABELS[row.day]?.th || row.day, DAY_LABELS[row.day]?.en || row.day) }}
+              </th>
+
+              <td
+                v-for="cell in row.cells"
+                :key="`${row.day}-${cell.period}-${cell.colspan}`"
+                :colspan="cell.colspan"
+                :data-slot-day="row.day"
+                :data-slot-period="cell.period"
+                :data-slot-span="cell.colspan"
+                :tabindex="
+                  cell.entry || (isMoving && isValidEmptyTarget(row, cell))
+                    ? 0
+                    : -1
+                "
+                :role="cell.entry ? 'button' : undefined"
+                :aria-label="
+                  cell.entry
+                    ? tr(
+                        `${line1Text(cell.entry)} ${line2Text(cell.entry)} ${line3Text(cell.entry)}`,
+                        `${line1Text(cell.entry)} ${line2Text(cell.entry)} ${line3Text(cell.entry)}`,
+                      )
+                    : undefined
+                "
+                class="timetable-cell relative h-[90px] select-none p-0 align-middle transition-colors"
+                :class="[
+                  cell.entry
+                    ? formalMode
+                      ? 'bg-white text-slate-950'
+                      : 'colorful-cell'
+                    : cell.period === 5
+                      ? 'lunch-cell bg-slate-100/75'
+                      : 'bg-white',
+                  cell.entry && toolMode === 'normal' && !isMoving
+                    ? 'cursor-pointer hover:brightness-95'
+                    : '',
+                  toolMode === 'split' && cell.canSplit
+                    ? 'cursor-pointer !outline !outline-2 !-outline-offset-2 !outline-dashed !outline-amber-500 hover:brightness-95'
+                    : '',
+                  toolMode === 'split' && cell.entry && !cell.canSplit ? 'opacity-50' : '',
+                  toolMode === 'merge' && cell.canMerge
+                    ? 'cursor-pointer !outline !outline-2 !-outline-offset-2 !outline-dashed !outline-sky-500 hover:brightness-95'
+                    : '',
+                  toolMode === 'merge' && cell.entry && !cell.canMerge ? 'opacity-50' : '',
+                  cell.entry && !matchesFilter(cell.entry) ? 'opacity-25' : '',
+                  pressingKey === `${row.day}:${cell.period}` ? 'cell-pressing' : '',
+                  isOriginCell(cell) ? 'opacity-45 !outline !outline-2 !-outline-offset-2 !outline-dashed !outline-slate-600' : '',
+                  isValidEmptyTarget(row, cell) && !isHoveredPreviewCell(row, cell)
+                    ? 'cursor-pointer !bg-emerald-50/90'
+                    : '',
+                  isHoveredPreviewCell(row, cell) && hoveredEval?.valid
+                    ? '!bg-emerald-200/80 !outline !outline-2 !-outline-offset-2 !outline-emerald-600'
+                    : '',
+                  isHoveredPreviewCell(row, cell) && hoveredEval && !hoveredEval.valid && !hoveredEval.isOrigin
+                    ? '!bg-red-100/85 !outline !outline-2 !-outline-offset-2 !outline-red-500'
+                    : '',
+                  isDragging ? 'touch-none' : '',
+                ]"
+                :style="
+                  cell.entry && !formalMode
+                    ? getLessonChipVars(cell.entry.subject_id, isDark && !capturingPng)
+                    : {}
+                "
+                :title="
+                  isMoving && getSlotEval(row.day, cell.period)
+                    ? tr(getSlotEval(row.day, cell.period).reasonTh, getSlotEval(row.day, cell.period).reasonEn)
+                    : toolMode === 'split' && cell.canSplit
+                      ? tr('คลิกเพื่อตัดแบ่งคาบนี้เป็นคาบเดี่ยว', 'Click to split this block into single periods')
+                      : toolMode === 'merge' && cell.canMerge
+                        ? tr('คลิกเพื่อรวมคาบที่ติดกันนี้กลับคืน', 'Click to merge adjacent matching periods')
+                        : cell.entry
+                          ? tr('คลิกเพื่อดูรายละเอียด • กดค้างเพื่อย้ายคาบ', 'Click for details • Press & hold to move')
+                          : ''
+                "
+                @pointerdown="handleCellPointerDown($event, row, cell)"
+                @click="handleCellClick($event, row, cell)"
+                @keydown="handleCellKeydown($event, row, cell)"
+                @mouseenter="handleCellMouseEnter(row, cell)"
+                @mouseleave="handleCellMouseLeave"
+              >
+                <!-- Classic Centered 3-Line Lesson Cell -->
+                <div
+                  v-if="cell.entry"
+                  class="flex h-full w-full flex-col items-center justify-center gap-0.5 px-1.5 py-1.5 text-center leading-snug"
+                >
+                  <div class="max-w-full truncate font-mono text-xs font-bold leading-tight">
+                    {{ line1Text(cell.entry) }}
+                  </div>
+                  <div class="line-clamp-2 w-full break-words text-[11px] font-medium leading-tight">
+                    {{ line2Text(cell.entry) }}
+                  </div>
+                  <div class="max-w-full truncate text-[11px] leading-tight opacity-90">
+                    {{ line3Text(cell.entry) }}
                   </div>
                 </div>
 
-                <p class="mt-0.5 line-clamp-2 text-xs font-semibold leading-snug">
-                  {{ cell.entry.subject_name }}
-                </p>
+                <!-- Tool / Status Corner Icons (never captured in PNG) -->
+                <span
+                  v-if="cell.entry && !capturingPng && toolMode === 'split' && cell.canSplit"
+                  class="pointer-events-none absolute right-1 top-1 inline-flex items-center rounded bg-amber-500/90 p-0.5 text-white shadow-xs"
+                >
+                  <Scissors class="size-3" />
+                </span>
+                <span
+                  v-else-if="cell.entry && !capturingPng && toolMode === 'merge' && cell.canMerge"
+                  class="pointer-events-none absolute right-1 top-1 inline-flex items-center rounded bg-sky-600/90 p-0.5 text-white shadow-xs"
+                >
+                  <Columns2 class="size-3" />
+                </span>
+                <span
+                  v-else-if="cell.entry && cell.entry.isPinned && !capturingPng"
+                  class="pointer-events-none absolute right-1 top-1 opacity-60"
+                >
+                  <Lock class="size-3" />
+                </span>
 
-                <div class="mt-1.5 flex items-center justify-between gap-1 text-[10px] opacity-85">
-                  <span v-if="mode === 'group'" class="truncate">{{ cell.entry.teacher_id }}</span>
-                  <span v-else-if="mode === 'teacher'" class="truncate">{{ cell.entry.group_id }}</span>
-                  <span v-else class="truncate">{{ cell.entry.group_id }} • {{ cell.entry.teacher_id }}</span>
-
-                  <span class="shrink-0 font-mono font-bold">
-                    {{ mode === 'room' ? cell.entry.sessionType : cell.entry.room_id }}
+                <!-- Empty / Lunch / Drop Hint -->
+                <div
+                  v-if="!cell.entry"
+                  class="flex h-full w-full items-center justify-center px-1 text-center"
+                >
+                  <span
+                    v-if="isValidEmptyTarget(row, cell) && !capturingPng"
+                    class="text-[11px] font-bold text-emerald-700"
+                  >
+                    {{ tr('วางได้', 'Valid') }}
+                  </span>
+                  <span
+                    v-else-if="cell.period === 5"
+                    class="text-xs font-bold text-slate-700"
+                  >
+                    {{ tr('พัก', 'Break') }}
                   </span>
                 </div>
-              </div>
-
-              <!-- Empty Lunch or Valid Slot Marker -->
-              <div v-else class="flex h-full w-full items-center justify-center px-1 text-center text-[10px]">
-                <span
-                  v-if="editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid"
-                  class="font-bold text-emerald-800"
-                >
-                  {{ tr('วางได้', 'Valid') }}
-                </span>
-                <span v-else-if="cell.period === 5" class="text-slate-400">
-                  {{ tr('พักเที่ยง', 'Lunch') }}
-                </span>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
-    <p v-if="!editMode && !capturingPng" class="mt-2.5 text-[11px] text-slate-500">
-      {{ tr('คลิกที่ช่องรายวิชาในตารางเพื่อเปิดดูรายละเอียดคาบเรียนทั้งหมด (ครูผู้สอน ห้องเรียน ความจุ หน่วยกิต และรหัส timeslot_id)', 'Click any scheduled cell to open full lesson details (teacher, room capacity, credits, and timeslot_id).') }}
+    <!-- Bottom Usage Hint (excluded from PNG) -->
+    <p v-if="!capturingPng && toolMode === 'normal' && !isMoving" class="mt-2.5 text-[11px] text-slate-500">
+      {{
+        tr(
+          'คลิกช่องรายวิชาเพื่อดูรายละเอียด / ตัดแบ่งหรือรวมคาบ • กดค้างที่ช่องรายวิชา (~0.35 วินาที) แล้วลากเพื่อย้ายคาบได้ทันทีโดยไม่ต้องเปิดโหมดย้าย',
+          'Click any lesson cell for details or split/merge • Press & hold (~0.35s) and drag any cell to move it directly.',
+        )
+      }}
     </p>
+
+    <!-- Floating Drag Ghost Pill (follows pointer while press-and-holding) -->
+    <Teleport to="body">
+      <div
+        v-if="isDragging && movingPrimary"
+        class="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-[125%] rounded-xl border px-3 py-2 text-xs shadow-xl backdrop-blur-xs"
+        :class="
+          hoveredEval?.valid
+            ? 'border-emerald-500 bg-emerald-950/90 text-white'
+            : hoveredEval && !hoveredEval.isOrigin
+              ? 'border-red-400 bg-red-950/90 text-white'
+              : 'border-slate-600 bg-slate-900/90 text-white'
+        "
+        :style="{ left: `${pointerPos.x}px`, top: `${pointerPos.y}px` }"
+      >
+        <div class="flex items-center gap-1.5 font-bold">
+          <CheckCircle2 v-if="hoveredEval?.valid" class="size-3.5 shrink-0 text-emerald-300" />
+          <AlertCircle
+            v-else-if="hoveredEval && !hoveredEval.isOrigin"
+            class="size-3.5 shrink-0 text-red-300"
+          />
+          <Move v-else class="size-3.5 shrink-0 text-slate-300" />
+          <span class="font-mono">{{ movingPrimary.subject_id }}</span>
+          <span class="rounded bg-white/15 px-1.5 py-0.5 text-[10px]">
+            {{ tr(`${movingSpan} คาบ`, `${movingSpan}p`) }}
+          </span>
+        </div>
+        <div class="mt-0.5 max-w-[260px] truncate text-[11px] opacity-90">
+          <template v-if="hoveredEval?.valid">
+            {{ tr(`วางที่ ${formatHoverRange()}`, `Drop at ${formatHoverRange()}`) }}
+          </template>
+          <template v-else-if="hoveredEval && !hoveredEval.isOrigin">
+            {{ tr(hoveredEval.reasonTh, hoveredEval.reasonEn) }}
+          </template>
+          <template v-else>
+            {{ tr('ลากไปยังช่องว่างที่ต้องการวาง', 'Drag to an available slot') }}
+          </template>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
+.timetable-square-wrap {
+  border: 1.5px solid #475569;
+  border-radius: 0;
+}
+
+.timetable-square-table {
+  border-collapse: collapse;
+  border-style: hidden;
+  border-radius: 0;
+}
+
+.timetable-square-table th,
+.timetable-square-table td {
+  border: 1px solid #64748b;
+  border-radius: 0;
+}
+
+:global(:root[data-theme="dark"]) .timetable-square-wrap {
+  border-color: #64748b;
+}
+
+:global(:root[data-theme="dark"]) .timetable-square-table th,
+:global(:root[data-theme="dark"]) .timetable-square-table td {
+  border-color: #475569;
+}
+
 .colorful-cell {
   background-color: var(--lesson-fill);
   color: var(--lesson-ink);
-  box-shadow: inset 3px 0 0 var(--lesson-edge);
+}
+
+.cell-pressing {
+  transform: scale(0.97);
+  transition: transform 0.2s ease;
 }
 
 .timetable-cell:focus-visible {
-  outline: 2px solid #047857;
+  outline: 2px solid #334155;
   outline-offset: -2px;
 }
 </style>

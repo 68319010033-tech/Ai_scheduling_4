@@ -9,6 +9,7 @@ import {
   DATASET_SCHEMAS,
 } from '../lib/schemas.js'
 import { validateScheduleResult } from '../lib/scheduleValidator.js'
+import { isSameSession, makeSplitBreakKey } from '../lib/timetableFormat.js'
 import { validateDatasets } from '../lib/validate.js'
 import {
   createDatasetOnBackend,
@@ -26,6 +27,7 @@ import { useAuth } from './auth.js'
 
 const SCHEDULE_SESSION_KEY = 'ai60-active-result'
 const SAVED_SCHEDULES_KEY = 'ai60-saved-results'
+const SPLIT_BREAKS_KEY = 'ai60-split-breaks'
 
 function createEmptyDatasets() {
   const out = {}
@@ -71,6 +73,25 @@ function readSavedSchedules() {
 function writeSavedSchedules(list) {
   try {
     localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(list.slice(0, 12)))
+  } catch {
+    /* ignore */
+  }
+}
+
+function readSplitBreaks() {
+  try {
+    const raw = sessionStorage.getItem(SPLIT_BREAKS_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writeSplitBreaks(list) {
+  try {
+    if (list && list.length > 0) sessionStorage.setItem(SPLIT_BREAKS_KEY, JSON.stringify(list))
+    else sessionStorage.removeItem(SPLIT_BREAKS_KEY)
   } catch {
     /* ignore */
   }
@@ -184,6 +205,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const scheduleResult = ref(readSessionSchedule())
   const scheduleUndoStack = ref([])
   const savedSchedules = ref(readSavedSchedules())
+  const splitBreaks = ref(readSplitBreaks())
 
   const datasetCounts = computed(() => {
     const counts = {}
@@ -235,7 +257,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (scheduleResult.value && !scheduleResult.value.isLoadedSnapshot) {
       scheduleResult.value = null
       scheduleUndoStack.value = []
+      splitBreaks.value = []
       writeSessionSchedule(null)
+      writeSplitBreaks([])
     }
   }
 
@@ -265,7 +289,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       : cleansingLog.value.filter((entry) => !Object.hasOwn(tables, entry.table))
     scheduleResult.value = null
     scheduleUndoStack.value = []
+    splitBreaks.value = []
     writeSessionSchedule(null)
+    writeSplitBreaks([])
   }
 
   function clearTable(key) {
@@ -286,7 +312,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     cleansingLog.value = []
     scheduleResult.value = null
     scheduleUndoStack.value = []
+    splitBreaks.value = []
     writeSessionSchedule(null)
+    writeSplitBreaks([])
   }
 
   function loadSampleData(size = 'small', { withFormattingDefects = false } = {}) {
@@ -531,7 +559,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function setScheduleResult(result) {
     scheduleResult.value = result
     scheduleUndoStack.value = []
+    splitBreaks.value = []
     writeSessionSchedule(result)
+    writeSplitBreaks([])
   }
 
   function attachBenchmarkResult(benchmarkData) {
@@ -570,7 +600,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       isLoadedSnapshot: true,
     }
     scheduleUndoStack.value = []
+    splitBreaks.value = []
     writeSessionSchedule(scheduleResult.value)
+    writeSplitBreaks([])
     return true
   }
 
@@ -580,73 +612,209 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   /**
-   * Move a schedule entry.
-   * When linked to a Backend schedule (`backendScheduleId`), commits transactionally via
-   * POST /api/schedules/:id/edit with optimistic concurrency (`expectedVersion`).
+   * Split a merged consecutive lesson block (span >= 2) into individual 1-period cells
+   * so users can inspect or move single periods independently.
    */
-  async function moveScheduleEntry(entryId, targetDay, targetPeriod, targetRoomId = null, targetTimeslotId = null) {
-    if (!scheduleResult.value?.entries) return { ok: false }
-    const entry = scheduleResult.value.entries.find((e) => e.id === entryId)
-    if (!entry) return { ok: false }
+  function splitScheduleBlock(entriesInSpan = []) {
+    const sorted = [...(entriesInSpan || [])].sort((a, b) => Number(a.period) - Number(b.period))
+    if (sorted.length < 2) return 0
+    const next = new Set(splitBreaks.value)
+    let added = 0
+    for (let i = 0; i < sorted.length - 1; i += 1) {
+      const curr = sorted[i]
+      const key = makeSplitBreakKey(curr.group_id, curr.subject_id, curr.day, curr.period)
+      if (!next.has(key)) {
+        next.add(key)
+        added += 1
+      }
+    }
+    splitBreaks.value = [...next]
+    writeSplitBreaks(splitBreaks.value)
+    return added
+  }
 
-    const ts =
-      (targetTimeslotId
-        ? datasets.value.timeslot.find((t) => String(t.timeslot_id).trim() === String(targetTimeslotId))
-        : null) ||
-      datasets.value.timeslot.find(
-        (t) => String(t.day).trim() === targetDay && Number(t.period) === Number(targetPeriod),
-      )
+  /**
+   * Re-merge a split lesson cell with all contiguous matching adjacent periods on the same day
+   * (never crossing Period 5 lunch break).
+   */
+  function mergeScheduleAdjacent(targetEntry) {
+    if (!targetEntry || !scheduleResult.value?.entries) return false
+    const sameDayMatching = scheduleResult.value.entries
+      .filter((e) => e.day === targetEntry.day && isSameSession(e, targetEntry))
+      .sort((a, b) => Number(a.period) - Number(b.period))
 
-    const resolvedTimeslotId = ts ? String(ts.timeslot_id).trim() : entry.timeslot_id
-    const resolvedRoomId = targetRoomId || entry.room_id
+    const idx = sameDayMatching.findIndex((e) => Number(e.period) === Number(targetEntry.period))
+    if (idx === -1) return false
+
+    let left = idx
+    while (left > 0) {
+      const curP = Number(sameDayMatching[left].period)
+      const prevP = Number(sameDayMatching[left - 1].period)
+      if (prevP !== curP - 1 || curP === 6) break
+      left -= 1
+    }
+
+    let right = idx
+    while (right < sameDayMatching.length - 1) {
+      const curP = Number(sameDayMatching[right].period)
+      const nextP = Number(sameDayMatching[right + 1].period)
+      if (nextP !== curP + 1 || curP === 4) break
+      right += 1
+    }
+
+    if (left === right) return false
+
+    const keysToRemove = new Set()
+    for (let i = left; i < right; i += 1) {
+      const item = sameDayMatching[i]
+      keysToRemove.add(makeSplitBreakKey(item.group_id, item.subject_id, item.day, item.period))
+    }
+
+    const beforeLen = splitBreaks.value.length
+    splitBreaks.value = splitBreaks.value.filter((k) => !keysToRemove.has(k))
+    writeSplitBreaks(splitBreaks.value)
+    return splitBreaks.value.length < beforeLen
+  }
+
+  function mergeAllSplitBlocks() {
+    if (splitBreaks.value.length === 0) return false
+    splitBreaks.value = []
+    writeSplitBreaks([])
+    return true
+  }
+
+  function cleanupSplitBreaksAfterMove(resolvedMoves) {
+    if (splitBreaks.value.length === 0 || !resolvedMoves.length) return
+    const staleKeys = new Set()
+    for (const m of resolvedMoves) {
+      const { entry, day, period } = m
+      staleKeys.add(makeSplitBreakKey(entry.group_id, entry.subject_id, entry.day, Number(entry.period)))
+      staleKeys.add(makeSplitBreakKey(entry.group_id, entry.subject_id, entry.day, Number(entry.period) - 1))
+      staleKeys.add(makeSplitBreakKey(entry.group_id, entry.subject_id, day, Number(period)))
+      staleKeys.add(makeSplitBreakKey(entry.group_id, entry.subject_id, day, Number(period) - 1))
+    }
+    const next = splitBreaks.value.filter((k) => !staleKeys.has(k))
+    if (next.length !== splitBreaks.value.length) {
+      splitBreaks.value = next
+      writeSplitBreaks(next)
+    }
+  }
+
+  /**
+   * Atomically move 1..N schedule entries (a single period OR an entire merged block).
+   * Commits via POST /api/schedules/:id/edit in a single transaction when linked to Backend.
+   */
+  async function moveScheduleBlock(moves = [], { allowSoftOverride = false } = {}) {
+    if (!scheduleResult.value?.entries || !Array.isArray(moves) || moves.length === 0) {
+      return { ok: false }
+    }
+
+    const entryById = new Map(scheduleResult.value.entries.map((e) => [e.id, e]))
+    const resolvedMoves = []
+
+    for (const m of moves) {
+      const entry = entryById.get(m.entryId)
+      if (!entry) return { ok: false }
+      const ts =
+        (m.timeslotId
+          ? datasets.value.timeslot.find((t) => String(t.timeslot_id).trim() === String(m.timeslotId))
+          : null) ||
+        datasets.value.timeslot.find(
+          (t) => String(t.day).trim() === m.day && Number(t.period) === Number(m.period),
+        )
+      resolvedMoves.push({
+        entry,
+        ts,
+        day: m.day,
+        period: Number(m.period),
+        resolvedTimeslotId: ts ? String(ts.timeslot_id).trim() : entry.timeslot_id,
+        resolvedRoomId: m.roomId || entry.room_id,
+      })
+    }
 
     const auth = useAuth()
-    if (auth.isBackendSession && scheduleResult.value.backendScheduleId && Number.isInteger(entry.backendIndex)) {
-      const editRes = await editScheduleOnBackend(scheduleResult.value.backendScheduleId, {
-        dryRun: false,
-        expectedVersion: scheduleResult.value.backendScheduleVersion || 1,
-        allowInvalid: false,
-        edits: [
-          {
-            op: 'move',
-            index: entry.backendIndex,
-            timeslot_id: resolvedTimeslotId,
-            room_id: resolvedRoomId,
-          },
-        ],
-      })
-      const refreshed = await fetchScheduleFromBackend(scheduleResult.value.backendScheduleId, { view: 'list' })
-      const entries = mapBackendAssignmentsToEntries(refreshed.assignments || []).map((e) =>
-        e.group_id === entry.group_id && e.timeslot_id === resolvedTimeslotId && e.subject_id === entry.subject_id
-          ? { ...e, manuallyMoved: true }
-          : e,
+    const canUseBackend =
+      auth.isBackendSession &&
+      scheduleResult.value.backendScheduleId &&
+      resolvedMoves.every((m) => Number.isInteger(m.entry.backendIndex))
+
+    if (canUseBackend) {
+      const edits = resolvedMoves.map((m) => ({
+        op: 'move',
+        index: m.entry.backendIndex,
+        timeslot_id: m.resolvedTimeslotId,
+        room_id: m.resolvedRoomId,
+      }))
+
+      const runBackendEdit = (allowInvalid) =>
+        editScheduleOnBackend(scheduleResult.value.backendScheduleId, {
+          dryRun: false,
+          expectedVersion: scheduleResult.value.backendScheduleVersion || 1,
+          allowInvalid,
+          edits,
+        })
+
+      let editRes
+      try {
+        editRes = await runBackendEdit(false)
+      } catch (err) {
+        const vByRule = err?.details?.violationsByRule || {}
+        const ruleKeys = Object.keys(vByRule)
+        const onlySoftViolations =
+          allowSoftOverride &&
+          err?.code === 'SCHEDULE_CONFLICT' &&
+          ruleKeys.length > 0 &&
+          ruleKeys.every((code) => !/^H\d+/i.test(code))
+        if (!onlySoftViolations) throw err
+        editRes = await runBackendEdit(true)
+      }
+
+      const movedSignatures = new Set(
+        resolvedMoves.map((m) => `${m.entry.group_id}::${m.resolvedTimeslotId}::${m.entry.subject_id}`),
       )
+      const prevMovedSignatures = new Set(
+        scheduleResult.value.entries
+          .filter((e) => e.manuallyMoved)
+          .map((e) => `${e.group_id}::${e.timeslot_id}::${e.subject_id}`),
+      )
+
+      const refreshed = await fetchScheduleFromBackend(scheduleResult.value.backendScheduleId, { view: 'list' })
+      const entries = mapBackendAssignmentsToEntries(refreshed.assignments || []).map((e) => {
+        const sig = `${e.group_id}::${e.timeslot_id}::${e.subject_id}`
+        return movedSignatures.has(sig) || prevMovedSignatures.has(sig)
+          ? { ...e, manuallyMoved: true }
+          : e
+      })
+
       scheduleResult.value = {
         ...scheduleResult.value,
         entries,
         backendScheduleVersion: editRes.schedule.version,
         backendUndoAvailable: editRes.schedule.undoAvailable,
       }
+      cleanupSplitBreaksAfterMove(resolvedMoves)
       writeSessionSchedule(scheduleResult.value)
       return { ok: true, mode: 'backend', version: editRes.schedule.version }
     }
 
-    // Offline / local fallback move
+    // Offline / local fallback atomic block move (single Undo step)
     scheduleUndoStack.value.push(JSON.parse(JSON.stringify(scheduleResult.value.entries)))
     if (scheduleUndoStack.value.length > 30) scheduleUndoStack.value.shift()
 
+    const moveById = new Map(resolvedMoves.map((m) => [m.entry.id, m]))
     const nextEntries = scheduleResult.value.entries.map((item) => {
-      if (item.id !== entryId) return item
-      const nextRoom = resolvedRoomId
-        ? datasets.value.room.find((r) => String(r.room_id).trim() === String(resolvedRoomId))
+      const m = moveById.get(item.id)
+      if (!m) return item
+      const nextRoom = m.resolvedRoomId
+        ? datasets.value.room.find((r) => String(r.room_id).trim() === String(m.resolvedRoomId))
         : null
       return {
         ...item,
-        timeslot_id: resolvedTimeslotId,
-        day: targetDay,
-        period: Number(targetPeriod),
-        start: ts ? String(ts.start).trim() : item.start,
-        end: ts ? String(ts.end).trim() : item.end,
+        timeslot_id: m.resolvedTimeslotId,
+        day: m.day,
+        period: m.period,
+        start: m.ts ? String(m.ts.start).trim() : item.start,
+        end: m.ts ? String(m.ts.end).trim() : item.end,
         room_id: nextRoom ? String(nextRoom.room_id).trim() : item.room_id,
         room_name: nextRoom ? String(nextRoom.room_name).trim() : item.room_name,
         room_type: nextRoom ? String(nextRoom.room_type).trim() : item.room_type,
@@ -658,8 +826,24 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       ...scheduleResult.value,
       entries: nextEntries,
     }
+    cleanupSplitBreaksAfterMove(resolvedMoves)
     writeSessionSchedule(scheduleResult.value)
     return { ok: true, mode: 'local' }
+  }
+
+  /**
+   * Move a single schedule entry (delegates to atomic moveScheduleBlock).
+   */
+  async function moveScheduleEntry(entryId, targetDay, targetPeriod, targetRoomId = null, targetTimeslotId = null) {
+    return moveScheduleBlock([
+      {
+        entryId,
+        day: targetDay,
+        period: targetPeriod,
+        roomId: targetRoomId,
+        timeslotId: targetTimeslotId,
+      },
+    ])
   }
 
   /**
@@ -711,6 +895,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       timeLimitSec: timeLimitSec.value,
       cleansingLog: cleansingLog.value,
       scheduleResult: scheduleResult.value,
+      splitBreaks: splitBreaks.value,
     }
   }
 
@@ -743,7 +928,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     undoStack.value = []
     scheduleResult.value = payload.scheduleResult || null
     scheduleUndoStack.value = []
+    splitBreaks.value = Array.isArray(payload.splitBreaks) ? [...payload.splitBreaks] : []
     writeSessionSchedule(scheduleResult.value)
+    writeSplitBreaks(splitBreaks.value)
   }
 
   return {
@@ -767,6 +954,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     scheduleResult,
     scheduleUndoStack,
     savedSchedules,
+    splitBreaks,
     datasetCounts,
     loadedDatasetCount,
     isAllDatasetsLoaded,
@@ -800,6 +988,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     saveCurrentSchedule,
     loadSavedSchedule,
     deleteSavedSchedule,
+    splitScheduleBlock,
+    mergeScheduleAdjacent,
+    mergeAllSplitBlocks,
+    moveScheduleBlock,
     moveScheduleEntry,
     undoScheduleMove,
     exportWorkspacePayload,

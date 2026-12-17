@@ -371,15 +371,37 @@ input[type="password"]::-ms-clear {
   color: #111111 !important;
 }
 
+.timetable-formal .timetable-square-wrap,
+.timetable-formal.timetable-square-wrap,
 .timetable-formal table,
 .timetable-formal th,
 .timetable-formal td {
-  border-color: #1e293b !important;
+  border-color: #0f172a !important;
   background-color: #ffffff !important;
 }
 
 .timetable-formal thead th {
-  background-color: #f1f5f9 !important;
+  background-color: #f8fafc !important;
+}
+
+.capturing-png.timetable-square-wrap,
+.capturing-png table,
+.capturing-png th,
+.capturing-png td {
+  border-color: #0f172a !important;
+}
+
+.capturing-png thead th {
+  background-color: #f8fafc !important;
+}
+
+.capturing-png tbody th,
+.capturing-png td:not(.colorful-cell) {
+  background-color: #ffffff !important;
+}
+
+.capturing-png td.lunch-cell {
+  background-color: #f8fafc !important;
 }
 
 @media print {

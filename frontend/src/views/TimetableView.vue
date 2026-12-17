@@ -8,9 +8,9 @@ import {
   Camera,
   CheckCircle2,
   Columns2,
-  Move,
   Palette,
   Printer,
+  Scissors,
   Search,
   Sparkles,
   Undo2,
@@ -37,8 +37,7 @@ const searchQuery = ref('')
 const selectedEntityId = ref('')
 
 const formalMode = ref(false)
-const mergeAdjacent = ref(true)
-const editMode = ref(false)
+const toolMode = ref('normal') // 'normal' | 'split' | 'merge'
 const activeFilter = ref('all')
 const capturingPng = ref(false)
 const showKpiDetails = ref(true)
@@ -110,15 +109,32 @@ function secondaryFilterLabel() {
   return tr('ครูที่ปรึกษาทั้งหมด', 'All Advisors')
 }
 
-async function handleMoveEntry({ entryId, day, period, roomId, timeslotId }) {
+function toggleToolMode(nextMode) {
+  toolMode.value = toolMode.value === nextMode ? 'normal' : nextMode
+}
+
+async function handleMoveBlock({ moves, allowSoftOverride = false }) {
   try {
-    await ws.moveScheduleEntry(entryId, day, period, roomId, timeslotId)
+    await ws.moveScheduleBlock(moves, { allowSoftOverride })
   } catch (err) {
     await modalRef.value?.notify(
       err?.message || tr('ไม่สามารถย้ายคาบเรียนได้ (อาจเกิดข้อขัดแย้งหรือข้อมูลถูกแก้ไขจากหน้าอื่น)', 'Could not move class slot (conflict or outdated schedule version).'),
       { title: tr('ย้ายคาบไม่สำเร็จ', 'Move Failed'), tone: 'error' },
     )
   }
+}
+
+function handleSplitBlock(entriesInSpan) {
+  ws.splitScheduleBlock(entriesInSpan)
+}
+
+function handleMergeBlock(entry) {
+  ws.mergeScheduleAdjacent(entry)
+}
+
+function handleMergeAll() {
+  ws.mergeAllSplitBlocks()
+  toolMode.value = 'normal'
 }
 
 async function handleUndoMove() {
@@ -146,10 +162,11 @@ function handleJumpEntity({ mode: targetMode, id }) {
 }
 
 async function handleExportPng() {
-  const targetEl = gridComp.value?.gridRootRef
+  const targetEl = gridComp.value?.tableWrapRef
   if (!targetEl || !activeEntity.value) return
   capturingPng.value = true
   await nextTick()
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   try {
     const dataUrl = await toPng(targetEl, {
       cacheBust: true,
@@ -176,8 +193,8 @@ async function handleExportPng() {
       :title="tr('แสดงผลตารางเรียน (คาบ 1–10) และตัวชี้วัด KPI', 'Interactive 10-Period Timetable & KPI Analytics')"
       :description="
         tr(
-          'สลับมุมมองกลุ่มเรียน ครู หรือห้องเรียน ค้นหา/กรอง ปรับโหมดสีหรือขาวดำ ย้ายคาบพร้อมตรวจ H2–H9 สด ดูอัตราใช้ห้อง/ภาระสอนครู และโหลด PNG พื้นขาว',
-          'Switch Group/Teacher/Room perspectives, search/filter, toggle Color vs Formal B&W, move slots with live H2–H9 checks, inspect room/teacher KPIs, and export PNG.',
+          'สลับมุมมองกลุ่มเรียน ครู หรือห้องเรียน กดค้างที่คาบเพื่อย้ายได้ทันที ตัดแบ่งหรือรวมคาบที่ติดกัน และดาวน์โหลดภาพตาราง PNG แบบเต็มตาราง',
+          'Switch Group/Teacher/Room views, press & hold any lesson cell to move directly, split or re-merge consecutive periods, and export a full-bleed PNG table.',
         )
       "
     >
@@ -314,27 +331,37 @@ async function handleExportPng() {
 
             <button
               type="button"
-              class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
-              :class="mergeAdjacent && !editMode ? '!border-emerald-300 !bg-emerald-50' : ''"
-              :disabled="editMode"
-              @click="mergeAdjacent = !mergeAdjacent"
+              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
+              :class="
+                toolMode === 'split'
+                  ? 'border-amber-600 bg-amber-600 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              "
+              @click="toggleToolMode('split')"
             >
-              <Columns2 class="size-3.5" />
-              <span>{{ tr('รวมคาบติดกัน', 'Merge Adjacent') }}</span>
+              <Scissors class="size-3.5" />
+              <span>{{ toolMode === 'split' ? tr('ตัดแบ่งคาบ: เปิด', 'Split: ON') : tr('ตัดแบ่งคาบ', 'Split Periods') }}</span>
             </button>
 
             <button
               type="button"
               class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
               :class="
-                editMode
-                  ? 'border-primary-700 bg-primary-700 text-white'
+                toolMode === 'merge'
+                  ? 'border-sky-600 bg-sky-600 text-white'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
               "
-              @click="editMode = !editMode"
+              @click="toggleToolMode('merge')"
             >
-              <Move class="size-3.5" />
-              <span>{{ editMode ? tr('โหมดย้ายคาบ: เปิด', 'Move Mode: ON') : tr('โหมดย้ายคาบ', 'Move Mode') }}</span>
+              <Columns2 class="size-3.5" />
+              <span>{{ toolMode === 'merge' ? tr('รวมคาบ: เปิด', 'Merge: ON') : tr('รวมคาบ', 'Merge Periods') }}</span>
+              <span
+                v-if="ws.splitBreaks.length > 0"
+                class="rounded-full px-1.5 py-0.2 text-[10px] font-bold"
+                :class="toolMode === 'merge' ? 'bg-white/25 text-white' : 'bg-sky-100 text-sky-800'"
+              >
+                {{ ws.splitBreaks.length }}
+              </span>
             </button>
           </div>
         </div>
@@ -398,11 +425,15 @@ async function handleExportPng() {
           :entries="activeEntries"
           :all-entries="ws.scheduleResult.entries"
           :formal-mode="formalMode"
-          :merge-adjacent="mergeAdjacent"
-          :edit-mode="editMode"
+          :tool-mode="toolMode"
+          :split-breaks="ws.splitBreaks"
           :active-filter="activeFilter"
           :capturing-png="capturingPng"
-          @move-entry="handleMoveEntry"
+          @move-block="handleMoveBlock"
+          @split-block="handleSplitBlock"
+          @merge-block="handleMergeBlock"
+          @merge-all="handleMergeAll"
+          @cancel-tool="toolMode = 'normal'"
           @inspect-lesson="handleInspectLesson"
         />
       </div>
@@ -553,7 +584,12 @@ async function handleExportPng() {
       </div>
     </template>
 
-    <LessonDetailModal ref="detailModal" @jump-entity="handleJumpEntity" />
+    <LessonDetailModal
+      ref="detailModal"
+      @jump-entity="handleJumpEntity"
+      @split-block="handleSplitBlock"
+      @merge-block="handleMergeBlock"
+    />
     <ActionModal ref="modalRef" />
   </div>
 </template>
