@@ -41,6 +41,7 @@ const isDragging = ref(false)
 const pressingKey = ref('')
 const pointerPos = ref({ x: 0, y: 0 })
 const hoveredTarget = ref(null) // { day, period } | null
+const hoveredCutKey = ref('') // `${day}:${cutAfterPeriod}` when hovering in split mode
 const moveFeedback = ref(null) // { th, en } | null
 
 let holdTimer = null
@@ -310,6 +311,57 @@ function onDragCancel() {
   cancelPickup()
 }
 
+function getInternalCuts(cell) {
+  if (!cell?.canSplit || !cell.coveredPeriods || cell.coveredPeriods.length < 2) return []
+  const cuts = []
+  const span = cell.colspan
+  for (let idx = 1; idx < cell.coveredPeriods.length; idx += 1) {
+    const cutAfter = cell.coveredPeriods[idx - 1]
+    const nextPeriod = cell.coveredPeriods[idx]
+    cuts.push({
+      idx,
+      cutAfter,
+      nextPeriod,
+      leftPct: (idx / span) * 100,
+      key: `${cell.day}:${cutAfter}`,
+    })
+  }
+  return cuts
+}
+
+function getNearestCutAfterPeriod(event, cell) {
+  if (!cell?.canSplit || !cell.coveredPeriods || cell.coveredPeriods.length < 2) return null
+  if (cell.colspan === 2 || !event?.currentTarget) return cell.coveredPeriods[0]
+  const rect = event.currentTarget.getBoundingClientRect()
+  const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5
+  const idx = Math.min(cell.colspan - 1, Math.max(1, Math.round(ratio * cell.colspan)))
+  return cell.coveredPeriods[idx - 1]
+}
+
+function emitSplitAt(cell, cutAfterPeriod) {
+  if (!cell?.canSplit) return
+  hoveredCutKey.value = ''
+  emit('split-block', {
+    entriesInSpan: cell.entriesInSpan,
+    cutAfterPeriod,
+  })
+}
+
+function emitMergeAt(cell, mergeAfterPeriod) {
+  if (!cell?.entry) return
+  emit('merge-block', {
+    entry: cell.entry,
+    mergeAfterPeriod,
+  })
+}
+
+function handleCellMouseMove(event, row, cell) {
+  if (props.toolMode === 'split' && cell.canSplit) {
+    const cutAfter = getNearestCutAfterPeriod(event, cell)
+    hoveredCutKey.value = cutAfter !== null ? `${row.day}:${cutAfter}` : ''
+  }
+}
+
 function handleCellClick(event, row, cell) {
   if (suppressNextClick) {
     suppressNextClick = false
@@ -343,18 +395,31 @@ function handleCellClick(event, row, cell) {
     return
   }
 
-  // Split Mode: click a merged block to split it into 1-period cells
+  // Split Mode: cut ONLY the single boundary closest to the click
   if (props.toolMode === 'split') {
     if (cell.entry && cell.canSplit) {
-      emit('split-block', cell.entriesInSpan)
+      const cutAfter = getNearestCutAfterPeriod(event, cell)
+      emitSplitAt(cell, cutAfter)
     }
     return
   }
 
-  // Merge Mode: click a split cell to re-merge adjacent identical periods
+  // Merge Mode: merge ONLY the single adjacent seam (left or right)
   if (props.toolMode === 'merge') {
     if (cell.entry && cell.canMerge) {
-      emit('merge-block', cell.entry)
+      const firstP = cell.coveredPeriods[0]
+      const lastP = cell.coveredPeriods[cell.coveredPeriods.length - 1]
+      let mergeAfter = null
+      if (cell.canMergeLeft && !cell.canMergeRight) {
+        mergeAfter = firstP - 1
+      } else if (cell.canMergeRight && !cell.canMergeLeft) {
+        mergeAfter = lastP
+      } else if (cell.canMergeLeft && cell.canMergeRight) {
+        const rect = event?.currentTarget?.getBoundingClientRect?.()
+        const isLeftHalf = rect && rect.width > 0 ? event.clientX - rect.left < rect.width / 2 : false
+        mergeAfter = isLeftHalf ? firstP - 1 : lastP
+      }
+      emitMergeAt(cell, mergeAfter)
     }
     return
   }
@@ -386,6 +451,7 @@ function handleCellMouseEnter(row, cell) {
 }
 
 function handleCellMouseLeave() {
+  hoveredCutKey.value = ''
   if (isMoving.value && !isDragging.value) {
     hoveredTarget.value = null
   }
@@ -409,6 +475,7 @@ function formatHoverRange() {
 watch(
   () => [props.toolMode, props.mode, props.entity?.id],
   () => {
+    hoveredCutKey.value = ''
     cancelPickup()
   },
 )
@@ -458,8 +525,8 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
         <span v-if="hasSplittableCells">
           {{
             tr(
-              'โหมดตัดแบ่งคาบ: คลิกที่ช่องวิชาที่รวมคาบอยู่ (มีไอคอนกรรไกร) เพื่อแยกออกเป็นคาบเดี่ยว แล้วกดค้างเพื่อย้ายแยกได้อิสระ',
-              'Split Mode: Click any merged multi-period block (scissors icon) to split it into single periods so you can move them independently.',
+              'โหมดตัดแบ่งคาบ: คลิกที่เส้นกรรไกรตรงรอยต่อระหว่างคาบเพื่อตัดแบ่งทีละจุด (เช่น 3 คาบ แบ่งเป็น 1+2 หรือ 2+1 คาบ)',
+              'Split Mode: Click any vertical scissors divider between periods to cut one boundary at a time (e.g. split 3 periods into 1+2 or 2+1).',
             )
           }}
         </span>
@@ -491,8 +558,8 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
         <span v-if="hasMergeableCells">
           {{
             tr(
-              'โหมดรวมคาบ: คลิกที่คาบวิชาที่ติดกัน (มีไอคอนรวมคาบ) เพื่อรวมกลับเป็นบล็อกเดียวกัน',
-              'Merge Mode: Click any adjacent split lesson cell (merge icon) to re-merge matching consecutive periods.',
+              'โหมดรวมคาบ: คลิกปุ่มรวมคาบตรงรอยต่อระหว่าง 2 ช่องที่ติดกันเพื่อรวมทีละคู่ หรือกด "รวมทั้งหมดกลับคืน"',
+              'Merge Mode: Click the merge button on any seam between two adjacent cells to merge one pair at a time, or click "Merge All".',
             )
           }}
         </span>
@@ -671,9 +738,9 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
                   isMoving && getSlotEval(row.day, cell.period)
                     ? tr(getSlotEval(row.day, cell.period).reasonTh, getSlotEval(row.day, cell.period).reasonEn)
                     : toolMode === 'split' && cell.canSplit
-                      ? tr('คลิกเพื่อตัดแบ่งคาบนี้เป็นคาบเดี่ยว', 'Click to split this block into single periods')
+                      ? tr('คลิกตรงตำแหน่งรอยต่อที่ต้องการตัดแบ่งคาบทีละจุด', 'Click the boundary where you want to split this block')
                       : toolMode === 'merge' && cell.canMerge
-                        ? tr('คลิกเพื่อรวมคาบที่ติดกันนี้กลับคืน', 'Click to merge adjacent matching periods')
+                        ? tr('คลิกที่ปุ่มรอยต่อเพื่อรวมคาบที่ติดกันทีละคู่', 'Click the seam button to merge two adjacent blocks')
                         : cell.entry
                           ? tr('คลิกเพื่อดูรายละเอียด • กดค้างเพื่อย้ายคาบ', 'Click for details • Press & hold to move')
                           : ''
@@ -682,6 +749,7 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
                 @click="handleCellClick($event, row, cell)"
                 @keydown="handleCellKeydown($event, row, cell)"
                 @mouseenter="handleCellMouseEnter(row, cell)"
+                @mousemove="handleCellMouseMove($event, row, cell)"
                 @mouseleave="handleCellMouseLeave"
               >
                 <!-- Classic Centered 3-Line Lesson Cell -->
@@ -700,21 +768,75 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
                   </div>
                 </div>
 
-                <!-- Tool / Status Corner Icons (never captured in PNG) -->
-                <span
-                  v-if="cell.entry && !capturingPng && toolMode === 'split' && cell.canSplit"
-                  class="pointer-events-none absolute right-1 top-1 inline-flex items-center rounded bg-amber-500/90 p-0.5 text-white shadow-xs"
+                <!-- Interactive Per-Boundary Cut Dividers (Split Mode only; never captured in PNG) -->
+                <template v-if="cell.entry && !capturingPng && toolMode === 'split' && cell.canSplit">
+                  <button
+                    v-for="cut in getInternalCuts(cell)"
+                    :key="cut.key"
+                    type="button"
+                    class="group/cut absolute inset-y-0 z-20 flex w-7 -translate-x-1/2 cursor-pointer flex-col items-center justify-start pt-1 focus:outline-none"
+                    :style="{ left: `${cut.leftPct}%` }"
+                    :title="
+                      tr(
+                        `ตัดแบ่งระหว่าง คาบ ${cut.cutAfter} | คาบ ${cut.nextPeriod}`,
+                        `Split between P${cut.cutAfter} | P${cut.nextPeriod}`,
+                      )
+                    "
+                    :aria-label="
+                      tr(
+                        `ตัดแบ่งระหว่าง คาบ ${cut.cutAfter} และคาบ ${cut.nextPeriod}`,
+                        `Split between Period ${cut.cutAfter} and Period ${cut.nextPeriod}`,
+                      )
+                    "
+                    @click.stop="emitSplitAt(cell, cut.cutAfter)"
+                    @mouseenter="hoveredCutKey = cut.key"
+                  >
+                    <span
+                      class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed transition-colors"
+                      :class="
+                        hoveredCutKey === cut.key
+                          ? 'border-amber-600 opacity-100'
+                          : 'border-amber-500/70 opacity-75 group-hover/cut:border-amber-600 group-hover/cut:opacity-100'
+                      "
+                    />
+                    <span
+                      class="relative z-10 inline-flex size-5 items-center justify-center rounded-full shadow-sm transition-transform"
+                      :class="
+                        hoveredCutKey === cut.key
+                          ? 'scale-115 bg-amber-600 text-white'
+                          : 'bg-amber-500/90 text-white group-hover/cut:scale-115 group-hover/cut:bg-amber-600'
+                      "
+                    >
+                      <Scissors class="size-3" />
+                    </span>
+                  </button>
+                </template>
+
+                <!-- Interactive Per-Seam Merge Button (Merge Mode only; sits cleanly on right border) -->
+                <button
+                  v-if="cell.entry && !capturingPng && toolMode === 'merge' && cell.canMergeRight"
+                  type="button"
+                  class="absolute right-0 top-1/2 z-20 inline-flex size-6 translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white bg-sky-600 text-white shadow-md transition-transform hover:scale-115 hover:bg-sky-700 focus:outline-none"
+                  :title="
+                    tr(
+                      `รวมคาบ ${cell.coveredPeriods[cell.coveredPeriods.length - 1]} กับคาบ ${cell.coveredPeriods[cell.coveredPeriods.length - 1] + 1}`,
+                      `Merge Period ${cell.coveredPeriods[cell.coveredPeriods.length - 1]} with Period ${cell.coveredPeriods[cell.coveredPeriods.length - 1] + 1}`,
+                    )
+                  "
+                  :aria-label="
+                    tr(
+                      `รวมคาบ ${cell.coveredPeriods[cell.coveredPeriods.length - 1]} กับคาบ ${cell.coveredPeriods[cell.coveredPeriods.length - 1] + 1}`,
+                      `Merge Period ${cell.coveredPeriods[cell.coveredPeriods.length - 1]} with Period ${cell.coveredPeriods[cell.coveredPeriods.length - 1] + 1}`,
+                    )
+                  "
+                  @click.stop="emitMergeAt(cell, cell.coveredPeriods[cell.coveredPeriods.length - 1])"
                 >
-                  <Scissors class="size-3" />
-                </span>
+                  <Columns2 class="size-3.5" />
+                </button>
+
+                <!-- Pinned Status Icon -->
                 <span
-                  v-else-if="cell.entry && !capturingPng && toolMode === 'merge' && cell.canMerge"
-                  class="pointer-events-none absolute right-1 top-1 inline-flex items-center rounded bg-sky-600/90 p-0.5 text-white shadow-xs"
-                >
-                  <Columns2 class="size-3" />
-                </span>
-                <span
-                  v-else-if="cell.entry && cell.entry.isPinned && !capturingPng"
+                  v-if="cell.entry && cell.entry.isPinned && !capturingPng && toolMode === 'normal'"
                   class="pointer-events-none absolute right-1 top-1 opacity-60"
                 >
                   <Lock class="size-3" />

@@ -96,6 +96,45 @@ test('buildGridMatrix splits merged blocks on splitBreaks and flags adjacent cel
   assert.equal(mergedP1.colspan, 3)
 })
 
+test('single-boundary split leaves remaining periods merged (3 -> 1+2 or 2+1) with exact left/right merge seams', () => {
+  const entries = [
+    makeEntry({ id: 'e1', day: 'Wed', period: 1 }),
+    makeEntry({ id: 'e2', day: 'Wed', period: 2 }),
+    makeEntry({ id: 'e3', day: 'Wed', period: 3 }),
+  ]
+
+  // Cut only after period 1 -> [P1] (1 block) + [P2-P3] (2 blocks still merged)
+  const cutAfter1 = buildGridMatrix(entries, TIMESLOTS, {
+    mergeAdjacent: true,
+    splitBreaks: [makeSplitBreakKey('G1', '30000-1001', 'Wed', 1)],
+  })
+  const wed1 = cutAfter1.rows.find((r) => r.day === 'Wed').cells
+  const c1 = wed1.find((c) => c.period === 1)
+  const c23 = wed1.find((c) => c.period === 2)
+  assert.equal(c1.colspan, 1)
+  assert.equal(c1.canMergeLeft, false)
+  assert.equal(c1.canMergeRight, true)
+  assert.equal(c23.colspan, 2)
+  assert.deepEqual(c23.coveredPeriods, [2, 3])
+  assert.equal(c23.canSplit, true)
+  assert.equal(c23.canMergeLeft, true)
+  assert.equal(c23.canMergeRight, false)
+
+  // Cut only after period 2 -> [P1-P2] (2 blocks still merged) + [P3] (1 block)
+  const cutAfter2 = buildGridMatrix(entries, TIMESLOTS, {
+    mergeAdjacent: true,
+    splitBreaks: [makeSplitBreakKey('G1', '30000-1001', 'Wed', 2)],
+  })
+  const wed2 = cutAfter2.rows.find((r) => r.day === 'Wed').cells
+  const c12 = wed2.find((c) => c.period === 1)
+  const c3 = wed2.find((c) => c.period === 3)
+  assert.equal(c12.colspan, 2)
+  assert.deepEqual(c12.coveredPeriods, [1, 2])
+  assert.equal(c12.canMergeRight, true)
+  assert.equal(c3.colspan, 1)
+  assert.equal(c3.canMergeLeft, true)
+})
+
 test('evaluateBlockMoveTarget validates multi-period block shifts and rejects Period 5 overlap or clashes', () => {
   const blockEntries = [
     makeEntry({ id: 'e1', day: 'Mon', period: 1 }),

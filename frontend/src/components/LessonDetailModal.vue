@@ -29,6 +29,31 @@ const spanEntries = computed(() => cellPayload.value?.entriesInSpan || (entry.va
 const canSplit = computed(() => Boolean(cellPayload.value?.canSplit && spanEntries.value.length > 1))
 const canMerge = computed(() => Boolean(cellPayload.value?.canMerge && entry.value))
 
+const splitOptions = computed(() => {
+  const nums = coveredPeriods.value
+  if (!canSplit.value || nums.length < 2) return []
+  if (nums.length === 2) {
+    return [
+      {
+        cutAfter: nums[0],
+        labelTh: `ตัดแบ่งคาบนี้ (${nums[0]} | ${nums[1]})`,
+        labelEn: `Split (${nums[0]} | ${nums[1]})`,
+      },
+    ]
+  }
+  const opts = []
+  for (let i = 1; i < nums.length; i += 1) {
+    const leftText = i === 1 ? `${nums[0]}` : `${nums[0]}–${nums[i - 1]}`
+    const rightText = i === nums.length - 1 ? `${nums[i]}` : `${nums[i]}–${nums[nums.length - 1]}`
+    opts.push({
+      cutAfter: nums[i - 1],
+      labelTh: `ตัด ${leftText} | ${rightText}`,
+      labelEn: `Split ${leftText} | ${rightText}`,
+    })
+  }
+  return opts
+})
+
 const subjectInfo = computed(() => {
   if (!entry.value) return null
   return (
@@ -123,15 +148,15 @@ function jumpTo(targetMode, id) {
   close()
 }
 
-function handleSplit() {
+function handleSplit(cutAfterPeriod = null) {
   if (!canSplit.value) return
-  emit('split-block', spanEntries.value)
+  emit('split-block', { entriesInSpan: spanEntries.value, cutAfterPeriod })
   close()
 }
 
 function handleMerge() {
   if (!canMerge.value) return
-  emit('merge-block', entry.value)
+  emit('merge-block', { entry: entry.value, mergeAfterPeriod: null })
   close()
 }
 
@@ -331,19 +356,30 @@ defineExpose({ open, close })
       <!-- Footer -->
       <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-6 py-3.5">
         <div class="flex flex-wrap items-center gap-2">
-          <button
-            v-if="canSplit"
-            type="button"
-            class="btn-ghost min-h-10 rounded-xl border-amber-300 bg-amber-50/70 px-3.5 text-xs text-amber-900 hover:bg-amber-100"
-            @click="handleSplit"
-          >
-            <Scissors class="size-3.5" />
-            <span>{{ tr('ตัดแบ่งคาบนี้', 'Split into Single Periods') }}</span>
-          </button>
+          <template v-if="canSplit">
+            <button
+              v-for="opt in splitOptions"
+              :key="opt.cutAfter"
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl border-amber-300 bg-amber-50/70 px-3 text-xs text-amber-900 hover:bg-amber-100"
+              @click="handleSplit(opt.cutAfter)"
+            >
+              <Scissors class="size-3.5" />
+              <span>{{ tr(opt.labelTh, opt.labelEn) }}</span>
+            </button>
+            <button
+              v-if="spanEntries.length >= 3"
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl px-3 text-xs"
+              @click="handleSplit(null)"
+            >
+              <span>{{ tr('แยกทุกคาบ', 'Split All') }}</span>
+            </button>
+          </template>
           <button
             v-if="canMerge"
             type="button"
-            class="btn-ghost min-h-10 rounded-xl border-sky-300 bg-sky-50/70 px-3.5 text-xs text-sky-900 hover:bg-sky-100"
+            class="btn-ghost min-h-9 rounded-xl border-sky-300 bg-sky-50/70 px-3.5 text-xs text-sky-900 hover:bg-sky-100"
             @click="handleMerge"
           >
             <Columns2 class="size-3.5" />

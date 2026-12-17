@@ -612,33 +612,67 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   /**
-   * Split a merged consecutive lesson block (span >= 2) into individual 1-period cells
-   * so users can inspect or move single periods independently.
+   * Split a merged consecutive lesson block (span >= 2).
+   * - When `cutAfterPeriod` is provided, cuts ONLY that single boundary (e.g. 3 periods -> 1+2 or 2+1).
+   * - When `cutAfterPeriod` is null/omitted, splits all internal boundaries into 1-period cells.
    */
-  function splitScheduleBlock(entriesInSpan = []) {
+  function splitScheduleBlock(entriesInSpan = [], cutAfterPeriod = null) {
     const sorted = [...(entriesInSpan || [])].sort((a, b) => Number(a.period) - Number(b.period))
     if (sorted.length < 2) return 0
     const next = new Set(splitBreaks.value)
     let added = 0
-    for (let i = 0; i < sorted.length - 1; i += 1) {
-      const curr = sorted[i]
-      const key = makeSplitBreakKey(curr.group_id, curr.subject_id, curr.day, curr.period)
+
+    if (cutAfterPeriod !== null && cutAfterPeriod !== undefined) {
+      const targetPeriod = Number(cutAfterPeriod)
+      const targetEntry = sorted.slice(0, -1).find((e) => Number(e.period) === targetPeriod)
+      if (!targetEntry) return 0
+      const key = makeSplitBreakKey(
+        targetEntry.group_id,
+        targetEntry.subject_id,
+        targetEntry.day,
+        targetEntry.period,
+      )
       if (!next.has(key)) {
         next.add(key)
-        added += 1
+        added = 1
+      }
+    } else {
+      for (let i = 0; i < sorted.length - 1; i += 1) {
+        const curr = sorted[i]
+        const key = makeSplitBreakKey(curr.group_id, curr.subject_id, curr.day, curr.period)
+        if (!next.has(key)) {
+          next.add(key)
+          added += 1
+        }
       }
     }
+
     splitBreaks.value = [...next]
     writeSplitBreaks(splitBreaks.value)
     return added
   }
 
   /**
-   * Re-merge a split lesson cell with all contiguous matching adjacent periods on the same day
-   * (never crossing Period 5 lunch break).
+   * Re-merge split lesson cells on the same day (never crossing Period 5 lunch break).
+   * - When `mergeAfterPeriod` is provided, removes ONLY that single seam break (merges 1 adjacent pair).
+   * - When `mergeAfterPeriod` is null/omitted, merges the entire contiguous matching cluster.
    */
-  function mergeScheduleAdjacent(targetEntry) {
+  function mergeScheduleAdjacent(targetEntry, mergeAfterPeriod = null) {
     if (!targetEntry || !scheduleResult.value?.entries) return false
+
+    if (mergeAfterPeriod !== null && mergeAfterPeriod !== undefined) {
+      const seamKey = makeSplitBreakKey(
+        targetEntry.group_id,
+        targetEntry.subject_id,
+        targetEntry.day,
+        Number(mergeAfterPeriod),
+      )
+      const beforeLen = splitBreaks.value.length
+      splitBreaks.value = splitBreaks.value.filter((k) => k !== seamKey)
+      writeSplitBreaks(splitBreaks.value)
+      return splitBreaks.value.length < beforeLen
+    }
+
     const sameDayMatching = scheduleResult.value.entries
       .filter((e) => e.day === targetEntry.day && isSameSession(e, targetEntry))
       .sort((a, b) => Number(a.period) - Number(b.period))
