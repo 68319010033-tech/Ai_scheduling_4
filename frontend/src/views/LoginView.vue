@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  KeyRound,
   Lock,
   Mail,
   Sparkles,
@@ -53,7 +52,12 @@ function validateForm() {
     }
   }
   if (mode.value === 'reset' && !resetToken.value.trim()) {
-    errors.resetToken = tr('กรุณาระบุ Reset Token จากอีเมล', 'Reset token is required')
+    formError.value = tr(
+      'ลิงก์รีเซ็ตรหัสผ่านไม่ครบถ้วนหรือหมดอายุ กรุณาขอลิงก์ใหม่อีกครั้ง',
+      'Reset link is missing or expired. Please request a new reset link.',
+    )
+    fieldErrors.value = errors
+    return false
   }
   if (mode.value === 'login' || mode.value === 'register' || mode.value === 'reset') {
     const minLen = mode.value === 'login' ? 6 : 8
@@ -345,24 +349,6 @@ onMounted(async () => {
           </p>
         </div>
 
-        <div v-if="mode === 'reset'">
-          <label for="auth-token" class="block text-xs font-semibold text-slate-700">
-            {{ tr('Reset Token', 'Reset Token') }}
-          </label>
-          <div class="relative mt-1.5">
-            <KeyRound class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-            <input
-              id="auth-token"
-              v-model="resetToken"
-              type="text"
-              class="auth-input w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3 font-mono text-xs"
-            />
-          </div>
-          <p v-if="fieldErrors.resetToken" role="alert" class="mt-1 text-xs text-red-600">
-            {{ fieldErrors.resetToken }}
-          </p>
-        </div>
-
         <div v-if="mode !== 'forgot'">
           <div class="flex items-center justify-between">
             <label for="auth-password" class="block text-xs font-semibold text-slate-700">
@@ -383,7 +369,7 @@ onMounted(async () => {
               id="auth-password"
               v-model="password"
               :type="showPassword ? 'text' : 'password'"
-              autocomplete="current-password"
+              :autocomplete="mode === 'reset' || mode === 'register' ? 'new-password' : 'current-password'"
               class="auth-input w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-11 text-sm"
               placeholder="••••••••"
             />
