@@ -5,9 +5,11 @@ import {
   BookOpen,
   Building2,
   Clock,
+  Columns2,
   GraduationCap,
   Lock,
   Move,
+  Scissors,
   User,
   X,
 } from 'lucide-vue-next'
@@ -15,15 +17,17 @@ import { tr } from '../lib/preferences'
 import { DAY_LABELS } from '../lib/schemas'
 import { useWorkspaceStore } from '../stores/workspace'
 
-const emit = defineEmits(['jump-entity'])
+const emit = defineEmits(['jump-entity', 'split-block', 'merge-block'])
 
 const ws = useWorkspaceStore()
 const dialogRef = ref(null)
-const cellPayload = ref(null) // { entry, coveredPeriods, entriesInSpan, day }
+const cellPayload = ref(null) // { entry, coveredPeriods, entriesInSpan, day, canSplit, canMerge }
 
 const entry = computed(() => cellPayload.value?.entry || null)
 const coveredPeriods = computed(() => cellPayload.value?.coveredPeriods || [])
 const spanEntries = computed(() => cellPayload.value?.entriesInSpan || (entry.value ? [entry.value] : []))
+const canSplit = computed(() => Boolean(cellPayload.value?.canSplit && spanEntries.value.length > 1))
+const canMerge = computed(() => Boolean(cellPayload.value?.canMerge && entry.value))
 
 const subjectInfo = computed(() => {
   if (!entry.value) return null
@@ -116,6 +120,18 @@ function onDialogClick(event) {
 
 function jumpTo(targetMode, id) {
   emit('jump-entity', { mode: targetMode, id })
+  close()
+}
+
+function handleSplit() {
+  if (!canSplit.value) return
+  emit('split-block', spanEntries.value)
+  close()
+}
+
+function handleMerge() {
+  if (!canMerge.value) return
+  emit('merge-block', entry.value)
   close()
 }
 
@@ -313,7 +329,27 @@ defineExpose({ open, close })
       </div>
 
       <!-- Footer -->
-      <div class="flex justify-end border-t border-slate-200 px-6 py-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-6 py-3.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-if="canSplit"
+            type="button"
+            class="btn-ghost min-h-10 rounded-xl border-amber-300 bg-amber-50/70 px-3.5 text-xs text-amber-900 hover:bg-amber-100"
+            @click="handleSplit"
+          >
+            <Scissors class="size-3.5" />
+            <span>{{ tr('ตัดแบ่งคาบนี้', 'Split into Single Periods') }}</span>
+          </button>
+          <button
+            v-if="canMerge"
+            type="button"
+            class="btn-ghost min-h-10 rounded-xl border-sky-300 bg-sky-50/70 px-3.5 text-xs text-sky-900 hover:bg-sky-100"
+            @click="handleMerge"
+          >
+            <Columns2 class="size-3.5" />
+            <span>{{ tr('รวมคาบติดกัน', 'Merge Adjacent Periods') }}</span>
+          </button>
+        </div>
         <button type="button" class="btn min-h-10 rounded-xl px-5 text-xs" @click="close">
           {{ tr('ปิดหน้าต่าง', 'Close') }}
         </button>

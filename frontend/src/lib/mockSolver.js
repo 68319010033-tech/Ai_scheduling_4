@@ -1096,3 +1096,189 @@ export function evaluateMoveTarget(entries, movingEntry, targetDay, targetPeriod
     reasonEn: `Room ${movingEntry.room_id} occupied and no fitting alternative room available (H5/H7)`,
   }
 }
+
+/**
+ * Live constraint checker for moving a single entry OR a contiguous merged block (1..N periods).
+ * Enforces H2–H9, active Special Rules A/B/D, and Custom Constraints across every target slot.
+ */
+export function evaluateBlockMoveTarget(entries, movingEntries, targetDay, targetStartPeriod, workspace) {
+  const list = [...(movingEntries || [])].sort((a, b) => Number(a.period) - Number(b.period))
+  if (list.length === 0) return { valid: false, reasonTh: '', reasonEn: '' }
+
+  const primary = list[0]
+  const span = list.length
+  const startNum = Number(targetStartPeriod)
+  const targetPeriods = Array.from({ length: span }, (_, idx) => startNum + idx)
+
+  if (primary.day === targetDay && Number(primary.period) === startNum) {
+    return { valid: false, isOrigin: true, reasonTh: 'ตำแหน่งเดิมปัจจุบัน', reasonEn: 'Current slot' }
+  }
+
+  const tsByPeriod = new Map()
+  for (const t of workspace.datasets?.timeslot || []) {
+    if (String(t.day).trim() === targetDay) {
+      tsByPeriod.set(Number(t.period), t)
+    }
+  }
+
+  for (const pNum of targetPeriods) {
+    if (pNum === 5) {
+      return {
+        valid: false,
+        reasonTh: 'ห้ามวางทับหรือข้ามคาบที่ 5 (พักกลางวัน)',
+        reasonEn: 'Cannot overlap or cross Period 5 (lunch break)',
+      }
+    }
+    if (!tsByPeriod.has(pNum)) {
+      return {
+        valid: false,
+        reasonTh: `ไม่มีคาบที่ ${pNum} ในตารางเวลา`,
+        reasonEn: `Period ${pNum} does not exist in timeslot.csv`,
+      }
+    }
+  }
+
+  const movingIdSet = new Set(list.map((e) => e.id))
+  const activeSpecial = new Set(workspace.specialRules || [])
+  const others = (entries || []).filter((e) => !movingIdSet.has(e.id))
+
+  // Daily load limits (H3 & H9) after moving the entire block
+  const groupDayExisting = others.filter((e) => e.group_id === primary.group_id && e.day === targetDay).length
+  if (groupDayExisting + span > 8) {
+    return {
+      valid: false,
+      reasonTh: `กลุ่ม ${primary.group_id} จะเกิน 8 คาบในวัน${targetDay}`,
+      reasonEn: `Group ${primary.group_id} would exceed 8 periods/day`,
+    }
+  }
+
+  const teacherDayExisting = others.filter((e) => e.teacher_id === primary.teacher_id && e.day === targetDay).length
+  if (teacherDayExisting + span > 6) {
+    return {
+      valid: false,
+      reasonTh: `ครู ${primary.teacher_name || primary.teacher_id} จะสอนเกิน 6 คาบในวัน${targetDay}`,
+      reasonEn: `Teacher ${primary.teacher_name || primary.teacher_id} would exceed 6 periods/day`,
+    }
+  }
+
+  const enabledCustom = (workspace.customConstraints || []).filter((c) => c.enabled)
+  const busyRoomsAcrossSpan = new Set()
+
+  for (const pNum of targetPeriods) {
+    const atTarget = others.filter((e) => e.day === targetDay && Number(e.period) === pNum)
+
+    if (activeSpecial.has('B') && primary.teacher_role === 'Leader' && targetDay === 'Tue' && pNum === 8) {
+      return {
+        valid: false,
+        reasonTh: 'ครูตำแหน่ง Leader ห้ามสอนวันอังคาร คาบ 8',
+        reasonEn: 'Leader cannot teach on Tue P8 (Rule B)',
+      }
+    }
+
+    if (activeSpecial.has('D') && primary.subject_id === 'ACT01' && !(targetDay === 'Wed' && (pNum === 8 || pNum === 9))) {
+      return {
+        valid: false,
+        reasonTh: 'กิจกรรม ACT01 ต้องอยู่วันพุธ คาบ 8–9',
+        reasonEn: 'ACT01 must stay on Wed P8–9 (Rule D)',
+      }
+    }
+
+    const groupClash = atTarget.find((e) => e.group_id === primary.group_id)
+    if (groupClash) {
+      return {
+        valid: false,
+        reasonTh: `คาบ ${pNum}: กลุ่มติดเรียนวิชา ${groupClash.subject_id}`,
+        reasonEn: `P${pNum}: Group already has ${groupClash.subject_id}`,
+      }
+    }
+
+    const teacherClash = atTarget.find((e) => e.teacher_id === primary.teacher_id)
+    if (teacherClash) {
+      return {
+        valid: false,
+        reasonTh: `คาบ ${pNum}: ครูติดสอนกลุ่ม ${teacherClash.group_id}`,
+        reasonEn: `P${pNum}: Teacher is teaching ${teacherClash.group_id}`,
+      }
+    }
+
+    if (
+      isCustomBlocked(enabledCustom, {
+        teacherId: primary.teacher_id,
+        roomId: primary.room_id,
+        groupId: primary.group_id,
+        day: targetDay,
+        period: pNum,
+        groupDayLoadAfter: groupDayExisting + span,
+      })
+    ) {
+      return {
+        valid: false,
+        reasonTh: `คาบ ${pNum}: ติดเงื่อนไขกำหนดเอง`,
+        reasonEn: `P${pNum}: Blocked by Custom Constraint`,
+      }
+    }
+
+    for (const e of atTarget) {
+      busyRoomsAcrossSpan.add(e.room_id)
+    }
+  }
+
+  let chosenRoomId = null
+  let switchedRoom = false
+
+  if (!busyRoomsAcrossSpan.has(primary.room_id)) {
+    chosenRoomId = primary.room_id
+  } else {
+    const grp = (workspace.datasets?.student_group || []).find((g) => String(g.group_id).trim() === primary.group_id)
+    const subj = (workspace.datasets?.subject || []).find((s) => String(s.subject_id).trim() === primary.subject_id)
+    const stuCnt = Number(grp?.student_count) || 0
+    const reqType = subj ? getRequiredRoomType({ ...subj, practice: Number(subj.practice) || 0 }, activeSpecial) : null
+
+    const altRoom = (workspace.datasets?.room || [])
+      .filter(
+        (r) =>
+          !busyRoomsAcrossSpan.has(String(r.room_id).trim()) &&
+          Number(r.capacity) >= stuCnt &&
+          (!reqType || String(r.room_type).trim() === reqType),
+      )
+      .sort((a, b) => Number(a.capacity) - Number(b.capacity))[0]
+
+    if (altRoom) {
+      chosenRoomId = String(altRoom.room_id).trim()
+      switchedRoom = true
+    }
+  }
+
+  if (!chosenRoomId) {
+    return {
+      valid: false,
+      reasonTh: `ห้อง ${primary.room_name || primary.room_id} ไม่ว่างและไม่มีห้องทดแทนที่จุพอตลอดช่วงคาบ`,
+      reasonEn: `Room ${primary.room_name || primary.room_id} occupied and no fitting room free for the full span`,
+    }
+  }
+
+  const targetSlots = list.map((item, idx) => {
+    const pNum = targetPeriods[idx]
+    const ts = tsByPeriod.get(pNum)
+    return {
+      entryId: item.id,
+      day: targetDay,
+      period: pNum,
+      timeslotId: String(ts.timeslot_id).trim(),
+      roomId: chosenRoomId,
+    }
+  })
+
+  return {
+    valid: true,
+    roomId: chosenRoomId,
+    targetPeriods,
+    targetSlots,
+    reasonTh: switchedRoom
+      ? `วางได้ (สลับไปห้องว่าง ${chosenRoomId})`
+      : `วางได้ (ใช้ห้องเดิม ${primary.room_name || chosenRoomId})`,
+    reasonEn: switchedRoom
+      ? `Valid (switches to free room ${chosenRoomId})`
+      : `Valid (keeps room ${primary.room_name || chosenRoomId})`,
+  }
+}

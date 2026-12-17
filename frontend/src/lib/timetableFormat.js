@@ -122,11 +122,37 @@ export function buildEntitySubjectSummary(entries) {
   return [...map.values()].sort((a, b) => a.subject_id.localeCompare(b.subject_id))
 }
 
+export function makeSplitBreakKey(groupId, subjectId, day, period) {
+  return `${String(groupId).trim()}::${String(subjectId).trim()}::${String(day).trim()}::${Number(period)}`
+}
+
+export function isSameSession(a, b) {
+  return Boolean(
+    a &&
+      b &&
+      a.subject_id === b.subject_id &&
+      a.teacher_id === b.teacher_id &&
+      a.room_id === b.room_id &&
+      a.group_id === b.group_id,
+  )
+}
+
 /**
  * Build day rows sorted strictly by DAY_ORDER and numeric period (never CSV row order),
- * with optional horizontal merging of identical adjacent periods.
+ * merging identical adjacent periods by default unless separated by a user split break.
+ *
+ * Accepts either a boolean (`mergeAdjacent`) for backward compatibility or
+ * `{ mergeAdjacent = true, splitBreaks = [] }`.
  */
-export function buildGridMatrix(entityEntries, timeslots, mergeAdjacent = true) {
+export function buildGridMatrix(entityEntries, timeslots, mergeOrOptions = true) {
+  const mergeAdjacent =
+    typeof mergeOrOptions === 'boolean' ? mergeOrOptions : mergeOrOptions?.mergeAdjacent !== false
+  const breakSet = new Set(
+    typeof mergeOrOptions === 'object' && mergeOrOptions?.splitBreaks
+      ? [...mergeOrOptions.splitBreaks]
+      : [],
+  )
+
   const periods = getSortedPeriods(timeslots)
   const entryMap = new Map()
   for (const e of entityEntries || []) {
@@ -145,7 +171,10 @@ export function buildGridMatrix(entityEntries, timeslots, mergeAdjacent = true) 
           period: pInfo.period,
           colspan: 1,
           entry,
+          entriesInSpan: entry ? [entry] : [],
           coveredPeriods: [pInfo.period],
+          canSplit: false,
+          canMerge: false,
         })
         i += 1
         continue
@@ -153,19 +182,18 @@ export function buildGridMatrix(entityEntries, timeslots, mergeAdjacent = true) 
 
       let span = 1
       const covered = [pInfo.period]
+      const spanEntries = [entry]
       while (i + span < periods.length) {
+        const prevP = periods[i + span - 1]
         const nextP = periods[i + span]
-        // Never merge across Period 5 (lunch break)
-        if (nextP.period === 5 || periods[i + span - 1].period === 5) break
+        // Never merge across Period 5 (lunch break) or non-consecutive periods
+        if (nextP.period === 5 || prevP.period === 5 || nextP.period !== prevP.period + 1) break
         const nextEntry = entryMap.get(`${day}:${nextP.period}`)
-        const sameSession =
-          nextEntry &&
-          nextEntry.subject_id === entry.subject_id &&
-          nextEntry.teacher_id === entry.teacher_id &&
-          nextEntry.room_id === entry.room_id &&
-          nextEntry.group_id === entry.group_id
-        if (!sameSession) break
+        if (!isSameSession(entry, nextEntry)) break
+        // Respect explicit user split breaks
+        if (breakSet.has(makeSplitBreakKey(entry.group_id, entry.subject_id, day, prevP.period))) break
         covered.push(nextP.period)
+        spanEntries.push(nextEntry)
         span += 1
       }
 
@@ -174,10 +202,38 @@ export function buildGridMatrix(entityEntries, timeslots, mergeAdjacent = true) 
         period: pInfo.period,
         colspan: span,
         entry,
+        entriesInSpan: spanEntries,
         coveredPeriods: covered,
+        canSplit: span > 1,
+        canMerge: false,
       })
       i += span
     }
+
+    // Mark cells that can be merged with an immediate matching neighbor (same day, not crossing Period 5)
+    for (let idx = 0; idx < cells.length; idx += 1) {
+      const cur = cells[idx]
+      if (!cur.entry) continue
+      const prev = idx > 0 ? cells[idx - 1] : null
+      const next = idx < cells.length - 1 ? cells[idx + 1] : null
+      const curStart = cur.coveredPeriods[0]
+      const curEnd = cur.coveredPeriods[cur.coveredPeriods.length - 1]
+
+      const canMergePrev =
+        Boolean(prev?.entry) &&
+        isSameSession(cur.entry, prev.entry) &&
+        prev.coveredPeriods[prev.coveredPeriods.length - 1] === curStart - 1 &&
+        curStart !== 6 // P4 -> P6 crosses lunch P5
+
+      const canMergeNext =
+        Boolean(next?.entry) &&
+        isSameSession(cur.entry, next.entry) &&
+        next.coveredPeriods[0] === curEnd + 1 &&
+        curEnd !== 4 // P4 -> P6 crosses lunch P5
+
+      cur.canMerge = canMergePrev || canMergeNext
+    }
+
     return { day, cells }
   })
 
