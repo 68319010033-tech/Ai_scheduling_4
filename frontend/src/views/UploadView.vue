@@ -1,12 +1,11 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowRight,
   Check,
   CheckCircle2,
   Cloud,
-  Database,
   Eye,
   FileSpreadsheet,
   FolderOpen,
@@ -22,7 +21,6 @@ import WorkspaceBackup from '../components/WorkspaceBackup.vue'
 import { detectDatasetType, mapRowsToSchema, parseCsvText } from '../lib/csv'
 import { tr } from '../lib/preferences'
 import { DATASET_ORDER, DATASET_SCHEMAS } from '../lib/schemas'
-import { previewDatasetOnBackend, serializeDatasetsToCsvMap } from '../services/backendApi'
 import { useAuth } from '../stores/auth'
 import { useWorkspaceStore } from '../stores/workspace'
 
@@ -31,8 +29,6 @@ const auth = useAuth()
 const ws = useWorkspaceStore()
 
 const loadingBackendSample = ref(false)
-const syncingBackend = ref(false)
-const backendDiagnostics = ref([])
 
 const isDragging = ref(false)
 const fileInput = ref(null)
@@ -188,7 +184,6 @@ async function handleClearAll() {
 function handleLoadSample({ size, withFormattingDefects = false }) {
   ws.loadSampleData(size, { withFormattingDefects })
   stagedFiles.value = []
-  backendDiagnostics.value = []
   uploadFeedback.value = [
     {
       ok: true,
@@ -204,7 +199,6 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
   try {
     const bundle = await ws.loadSampleFromBackend(sampleId, { autoCleanse: false })
     stagedFiles.value = []
-    backendDiagnostics.value = bundle?.preview?.diagnostics || []
     uploadFeedback.value = [
       {
         ok: true,
@@ -223,79 +217,6 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
     loadingBackendSample.value = false
   }
 }
-
-async function handleSyncDatasetNow() {
-  if (!auth.isBackendSession || !ws.isAllDatasetsLoaded) return
-  syncingBackend.value = true
-  try {
-    const files = serializeDatasetsToCsvMap(ws.datasets)
-    const preview = await previewDatasetOnBackend({ files, autoCleanse: true })
-    backendDiagnostics.value = preview?.diagnostics || []
-    if (!preview?.ok) {
-      await modalRef.value?.notify(
-        tr(
-          `Backend ตรวจพบข้อผิดพลาด ${preview?.errors?.length || 1} รายการ กรุณาไปตรวจในหน้าตรวจสอบข้อมูลก่อน`,
-          `Backend validation reported ${preview?.errors?.length || 1} blocking error(s). Please review in Validate.`,
-        ),
-        { title: tr('ข้อมูลยังไม่ผ่าน Backend', 'Backend Validation Failed'), tone: 'error' },
-      )
-      return
-    }
-    const saved = await ws.syncDatasetToBackend({ autoCleanse: true })
-    uploadFeedback.value = [
-      {
-        ok: true,
-        message: tr(
-          `บันทึกชุดข้อมูลขึ้น Backend สำเร็จ (${saved.id} • v${saved.version})`,
-          `Saved dataset to Backend (${saved.id} • v${saved.version}).`,
-        ),
-      },
-    ]
-  } catch (err) {
-    await modalRef.value?.notify(
-      err?.message || tr('ไม่สามารถบันทึกชุดข้อมูลขึ้น Backend ได้', 'Failed to sync dataset to Backend.'),
-      { title: tr('บันทึกขึ้น Backend ไม่สำเร็จ', 'Sync Failed'), tone: 'error' },
-    )
-  } finally {
-    syncingBackend.value = false
-  }
-}
-
-async function handleLoadSavedBackendDataset(ds) {
-  syncingBackend.value = true
-  try {
-    await ws.loadBackendDatasetById(ds.id)
-    backendDiagnostics.value = ds.diagnostics || []
-    uploadFeedback.value = [
-      {
-        ok: true,
-        message: tr(`โหลดชุดข้อมูล "${ds.name}" (${ds.id}) จาก Backend แล้ว`, `Loaded "${ds.name}" (${ds.id}) from Backend.`),
-      },
-    ]
-  } catch (err) {
-    await modalRef.value?.notify(err?.message || tr('โหลดชุดข้อมูลไม่สำเร็จ', 'Failed to load dataset'), {
-      title: tr('เกิดข้อผิดพลาด', 'Error'),
-      tone: 'error',
-    })
-  } finally {
-    syncingBackend.value = false
-  }
-}
-
-async function handleDeleteBackendDataset(ds) {
-  const ok = await modalRef.value?.ask(
-    tr(`ต้องการลบชุดข้อมูล "${ds.name}" (${ds.id}) ออกจาก Backend หรือไม่?`, `Delete dataset "${ds.name}" (${ds.id}) from Backend?`),
-    tr('ลบออกจาก Backend', 'Delete'),
-    { title: tr('ยืนยันการลบชุดข้อมูล', 'Confirm Delete Dataset'), tone: 'danger' },
-  )
-  if (ok) await ws.removeBackendDataset(ds.id)
-}
-
-onMounted(() => {
-  if (auth.isBackendSession) {
-    ws.refreshBackendDatasetsList()
-  }
-})
 </script>
 
 <template>
@@ -646,69 +567,6 @@ onMounted(() => {
             {{ tr('ภาคเรียน (EN)', 'Academic Term (EN)') }}
           </label>
           <input id="meta-term-en" v-model="ws.meta.termEn" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
-        </div>
-      </div>
-    </section>
-
-    <!-- Backend Saved Datasets & Sync Card -->
-    <section v-if="auth.isBackendSession" class="card mt-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5">
-          <div class="icon-tile"><Database class="size-5" /></div>
-          <div>
-            <p class="section-label">{{ tr('ฐานข้อมูลฝั่ง BACKEND', 'BACKEND DATASET STORAGE') }}</p>
-            <h2 class="text-base font-bold">
-              {{
-                ws.backendDatasetId && !ws.backendDatasetDirty
-                  ? tr(`ซิงก์กับ Backend แล้ว (${ws.backendDatasetId} • v${ws.backendDatasetVersion})`, `Synced with Backend (${ws.backendDatasetId} • v${ws.backendDatasetVersion})`)
-                  : tr('บันทึกชุดข้อมูลขึ้น Backend หรือเลือกชุดที่บันทึกไว้', 'Save Current Dataset to Backend or Load Existing')
-              }}
-            </h2>
-          </div>
-        </div>
-        <button
-          type="button"
-          class="btn min-h-9 rounded-xl px-4 py-1.5 text-xs"
-          :disabled="!ws.isAllDatasetsLoaded || syncingBackend"
-          @click="handleSyncDatasetNow"
-        >
-          <Loader2 v-if="syncingBackend" class="size-4 animate-spin" />
-          <Cloud v-else class="size-4" />
-          <span>{{ tr('ตรวจ Preview & บันทึกขึ้น Backend', 'Preview & Save to Backend') }}</span>
-        </button>
-      </div>
-
-      <div v-if="ws.backendDatasetsList.length > 0" class="mt-4 grid gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-        <div
-          v-for="ds in ws.backendDatasetsList"
-          :key="ds.id"
-          class="flex items-center justify-between gap-2 rounded-xl border p-3 text-xs"
-          :class="ws.backendDatasetId === ds.id ? 'border-primary-700 bg-emerald-50/40' : 'border-slate-200'"
-        >
-          <div class="min-w-0">
-            <p class="truncate font-bold text-slate-800">{{ ds.name }}</p>
-            <p class="font-mono text-[11px] text-slate-500">
-              {{ ds.id }} • v{{ ds.version }} • {{ ds.summary?.requiredPeriods || 0 }} {{ tr('คาบ', 'periods') }}
-            </p>
-          </div>
-          <div class="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              class="btn-ghost min-h-8 rounded-lg px-2.5 py-1 text-xs"
-              :disabled="syncingBackend"
-              @click="handleLoadSavedBackendDataset(ds)"
-            >
-              {{ tr('โหลด', 'Load') }}
-            </button>
-            <button
-              type="button"
-              class="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-              :aria-label="tr('ลบชุดข้อมูลจาก Backend', 'Delete dataset from Backend')"
-              @click="handleDeleteBackendDataset(ds)"
-            >
-              <Trash2 class="size-3.5" />
-            </button>
-          </div>
         </div>
       </div>
     </section>
