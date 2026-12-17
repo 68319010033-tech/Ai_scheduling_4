@@ -19,7 +19,7 @@ const props = defineProps({
   capturingPng: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['move-entry'])
+const emit = defineEmits(['move-entry', 'inspect-lesson'])
 
 const ws = useWorkspaceStore()
 const gridRootRef = ref(null)
@@ -61,31 +61,58 @@ function getSlotEval(day, period) {
   return evaluationCache.value.get(`${day}:${period}`) || null
 }
 
-function handleCellClick(day, period, entry) {
-  if (!props.editMode) return
+function getEntriesInCell(cell) {
+  if (!cell.entry) return []
+  const periodSet = new Set(cell.coveredPeriods || [cell.period])
+  return props.entries
+    .filter((e) => e.day === cell.day && periodSet.has(Number(e.period)))
+    .sort((a, b) => Number(a.period) - Number(b.period))
+}
 
-  if (!selectedEntry.value) {
-    if (entry) selectedEntry.value = entry
+function handleCellClick(row, cell) {
+  // Normal view mode: clicking a scheduled cell opens the Lesson Detail Modal
+  if (!props.editMode) {
+    if (cell.entry) {
+      emit('inspect-lesson', {
+        day: row.day,
+        entry: cell.entry,
+        coveredPeriods: cell.coveredPeriods,
+        entriesInSpan: getEntriesInCell(cell),
+      })
+    }
     return
   }
 
-  if (selectedEntry.value.id === entry?.id) {
+  // Interactive Move Mode
+  if (!selectedEntry.value) {
+    if (cell.entry) selectedEntry.value = cell.entry
+    return
+  }
+
+  if (selectedEntry.value.id === cell.entry?.id) {
     selectedEntry.value = null
     return
   }
 
-  const check = getSlotEval(day, period)
+  const check = getSlotEval(row.day, cell.period)
   if (check?.valid) {
     emit('move-entry', {
       entryId: selectedEntry.value.id,
-      day,
-      period,
+      day: row.day,
+      period: cell.period,
       roomId: check.roomId,
       timeslotId: check.timeslotId,
     })
     selectedEntry.value = null
-  } else if (entry) {
-    selectedEntry.value = entry
+  } else if (cell.entry) {
+    selectedEntry.value = cell.entry
+  }
+}
+
+function handleCellKeydown(event, row, cell) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    handleCellClick(row, cell)
   }
 }
 
@@ -153,7 +180,7 @@ defineExpose({ gridRootRef, cancelSelection })
       <div class="flex items-center gap-2">
         <Move class="size-4 shrink-0 text-primary-700" />
         <span v-if="!selectedEntry">
-          {{ tr('โหมดย้ายคาบ (ตรวจสดตาม H2–H9 และ A–E): คลิกหรือลากวิชาเพื่อดูช่องว่างสีเขียวและช่องชนสีแดง', 'Move Mode (live H2–H9 & A–E checks): Click or drag any lesson to highlight valid (emerald) vs blocked (red) slots.') }}
+          {{ tr('โหมดย้ายคาบ (ตรวจสดตาม H2–H9 และ A–E): คลิกหรือลากช่องวิชาเพื่อดูช่องว่างสีเขียวและช่องชนสีแดง', 'Move Mode (live H2–H9 & A–E checks): Click or drag any lesson cell to highlight valid (emerald) vs blocked (red) slots.') }}
         </span>
         <span v-else class="font-semibold">
           {{ tr(`กำลังย้าย: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — คลิกช่องสีเขียวเพื่อวาง`, `Moving: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — Click a green slot to drop`) }}
@@ -169,19 +196,22 @@ defineExpose({ gridRootRef, cancelSelection })
       </button>
     </div>
 
-    <!-- 10-Period Matrix Table -->
-    <div class="overflow-x-auto">
-      <table class="w-full min-w-[960px] border-collapse font-table text-xs">
+    <!-- Flush 10-Period Table Grid -->
+    <div class="overflow-x-auto rounded-xl border border-slate-300">
+      <table class="w-full min-w-[960px] table-fixed border-collapse font-table text-xs">
         <thead>
-          <tr class="bg-slate-50 text-slate-700">
-            <th class="w-22 border border-slate-200 px-2 py-2.5 text-left font-bold">
+          <tr class="bg-slate-100 text-slate-700">
+            <th class="w-24 border-b border-r border-slate-300 px-2.5 py-2.5 text-left font-bold">
               {{ tr('วัน / คาบ', 'Day / Period') }}
             </th>
             <th
-              v-for="p in matrix.periods"
+              v-for="(p, pIdx) in matrix.periods"
               :key="p.period"
-              class="border border-slate-200 px-1.5 py-2 text-center font-bold"
-              :class="p.period === 5 ? 'bg-slate-100/80' : ''"
+              class="border-b border-slate-300 px-1.5 py-2 text-center font-bold"
+              :class="[
+                pIdx < matrix.periods.length - 1 ? 'border-r' : '',
+                p.period === 5 ? 'bg-slate-200/60' : '',
+              ]"
             >
               <div>{{ tr(`คาบ ${p.period}`, `P${p.period}`) }}</div>
               <div class="text-[10px] font-normal text-slate-500">
@@ -191,78 +221,100 @@ defineExpose({ gridRootRef, cancelSelection })
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in matrix.rows" :key="row.day">
-            <th class="border border-slate-200 bg-slate-50 px-2.5 py-3 text-left font-bold text-slate-700">
+          <tr
+            v-for="(row, rIdx) in matrix.rows"
+            :key="row.day"
+            :class="rIdx < matrix.rows.length - 1 ? 'border-b border-slate-300' : ''"
+          >
+            <th class="border-r border-slate-300 bg-slate-50 px-2.5 py-3 text-left font-bold text-slate-700">
               {{ tr(DAY_LABELS[row.day]?.th || row.day, DAY_LABELS[row.day]?.en || row.day) }}
             </th>
 
             <td
-              v-for="cell in row.cells"
+              v-for="(cell, cIdx) in row.cells"
               :key="`${row.day}-${cell.period}`"
               :colspan="cell.colspan"
-              class="h-22 border border-slate-200 p-1 align-top transition-colors"
+              :draggable="editMode && Boolean(cell.entry)"
+              :tabindex="cell.entry || (editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid) ? 0 : -1"
+              :role="cell.entry ? 'button' : undefined"
+              :aria-label="
+                cell.entry
+                  ? tr(
+                      `ดูรายละเอียด ${cell.entry.subject_id} ${cell.entry.subject_name} ห้อง ${cell.entry.room_id}`,
+                      `View details for ${cell.entry.subject_id} ${cell.entry.subject_name} Room ${cell.entry.room_id}`,
+                    )
+                  : undefined
+              "
+              class="timetable-cell h-[86px] p-0 align-top transition-colors"
               :class="[
-                cell.period === 5 && !cell.entry ? 'bg-slate-50/90' : '',
+                cIdx < row.cells.length - 1 ? 'border-r border-slate-300' : '',
+                cell.entry
+                  ? formalMode || capturingPng
+                    ? 'bg-white text-slate-950'
+                    : 'colorful-cell'
+                  : cell.period === 5
+                    ? 'bg-slate-100/75'
+                    : 'bg-white',
+                cell.entry && !editMode ? 'cursor-pointer hover:brightness-95' : '',
+                cell.entry && editMode ? 'cursor-grab active:cursor-grabbing' : '',
+                cell.entry && !matchesFilter(cell.entry) ? 'opacity-25' : '',
+                selectedEntry?.id === cell.entry?.id ? 'ring-2 ring-inset ring-primary-700' : '',
                 editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid
-                  ? 'cursor-pointer !bg-emerald-100/75 ring-2 ring-inset ring-emerald-500'
+                  ? 'cursor-pointer !bg-emerald-100/80 ring-2 ring-inset ring-emerald-500'
                   : '',
                 editMode &&
                 selectedEntry &&
                 !getSlotEval(row.day, cell.period)?.valid &&
                 !getSlotEval(row.day, cell.period)?.isOrigin
-                  ? '!bg-red-50/70'
+                  ? '!bg-red-50/75'
                   : '',
               ]"
+              :style="cell.entry && !formalMode && !capturingPng ? getLessonChipVars(cell.entry.subject_id, isDark) : {}"
               :title="
                 editMode && selectedEntry && getSlotEval(row.day, cell.period)
                   ? tr(getSlotEval(row.day, cell.period).reasonTh, getSlotEval(row.day, cell.period).reasonEn)
-                  : ''
+                  : cell.entry
+                    ? tr('คลิกเพื่อดูรายละเอียดคาบเรียน', 'Click to view lesson details')
+                    : ''
               "
-              @click="handleCellClick(row.day, cell.period, cell.entry)"
+              @click="handleCellClick(row, cell)"
+              @keydown="handleCellKeydown($event, row, cell)"
+              @dragstart="handleDragStart(cell.entry)"
               @dragover.prevent
               @drop.prevent="handleDrop(row.day, cell.period)"
             >
+              <!-- Flush Cell Content (No inner card border/padding gap) -->
               <div
                 v-if="cell.entry"
-                :draggable="editMode"
-                class="lesson-chip flex h-full flex-col justify-between rounded-lg border p-1.5 transition-all"
-                :class="[
-                  formalMode || capturingPng
-                    ? 'border-slate-700 bg-white text-slate-950'
-                    : 'colorful-chip',
-                  editMode ? 'cursor-grab active:cursor-grabbing' : '',
-                  selectedEntry?.id === cell.entry.id ? 'ring-2 ring-primary-700 ring-offset-1' : '',
-                  !matchesFilter(cell.entry) ? 'opacity-25' : '',
-                ]"
-                :style="formalMode || capturingPng ? {} : getLessonChipVars(cell.entry.subject_id, isDark)"
-                @dragstart="handleDragStart(cell.entry)"
+                class="flex h-full w-full flex-col justify-between px-2.5 py-2"
               >
                 <div class="flex items-start justify-between gap-1">
-                  <span class="font-mono text-[10px] font-bold leading-tight">
+                  <span class="font-mono text-[11px] font-bold leading-tight">
                     {{ cell.entry.subject_id }}
                   </span>
                   <div class="flex items-center gap-0.5">
                     <Lock v-if="cell.entry.isPinned" class="size-3 opacity-75" />
-                    <GripVertical v-if="editMode && !capturingPng" class="size-3 opacity-60" />
+                    <GripVertical v-if="editMode && !capturingPng" class="size-3.5 opacity-60" />
                   </div>
                 </div>
 
-                <p class="mt-0.5 line-clamp-2 text-[11px] font-semibold leading-snug">
+                <p class="mt-0.5 line-clamp-2 text-xs font-semibold leading-snug">
                   {{ cell.entry.subject_name }}
                 </p>
 
-                <div class="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] opacity-85">
+                <div class="mt-1.5 flex items-center justify-between gap-1 text-[10px] opacity-85">
                   <span v-if="mode === 'group'" class="truncate">{{ cell.entry.teacher_id }}</span>
                   <span v-else-if="mode === 'teacher'" class="truncate">{{ cell.entry.group_id }}</span>
                   <span v-else class="truncate">{{ cell.entry.group_id }} • {{ cell.entry.teacher_id }}</span>
 
-                  <span class="font-mono font-bold">
+                  <span class="shrink-0 font-mono font-bold">
                     {{ mode === 'room' ? cell.entry.sessionType : cell.entry.room_id }}
                   </span>
                 </div>
               </div>
 
-              <div v-else class="flex h-full flex-col items-center justify-center text-center text-[10px]">
+              <!-- Empty Lunch or Valid Slot Marker -->
+              <div v-else class="flex h-full w-full items-center justify-center px-1 text-center text-[10px]">
                 <span
                   v-if="editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid"
                   class="font-bold text-emerald-800"
@@ -278,13 +330,22 @@ defineExpose({ gridRootRef, cancelSelection })
         </tbody>
       </table>
     </div>
+
+    <p v-if="!editMode && !capturingPng" class="mt-2.5 text-[11px] text-slate-500">
+      {{ tr('คลิกที่ช่องรายวิชาในตารางเพื่อเปิดดูรายละเอียดคาบเรียนทั้งหมด (ครูผู้สอน ห้องเรียน ความจุ หน่วยกิต และรหัส timeslot_id)', 'Click any scheduled cell to open full lesson details (teacher, room capacity, credits, and timeslot_id).') }}
+    </p>
   </div>
 </template>
 
 <style scoped>
-.colorful-chip {
+.colorful-cell {
   background-color: var(--lesson-fill);
-  border-color: var(--lesson-edge);
   color: var(--lesson-ink);
+  box-shadow: inset 3px 0 0 var(--lesson-edge);
+}
+
+.timetable-cell:focus-visible {
+  outline: 2px solid #047857;
+  outline-offset: -2px;
 }
 </style>

@@ -16,6 +16,7 @@ import {
   Undo2,
   Users,
 } from 'lucide-vue-next'
+import LessonDetailModal from '../components/LessonDetailModal.vue'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { triggerBlobDownload } from '../lib/csv'
@@ -43,6 +44,7 @@ const capturingPng = ref(false)
 const showKpiDetails = ref(true)
 
 const gridComp = ref(null)
+const detailModal = ref(null)
 const modalRef = ref(null)
 
 const kpi = computed(() => ws.liveAudit?.kpi || null)
@@ -110,6 +112,19 @@ function secondaryFilterLabel() {
 
 function handleMoveEntry({ entryId, day, period, roomId, timeslotId }) {
   ws.moveScheduleEntry(entryId, day, period, roomId, timeslotId)
+}
+
+function handleInspectLesson(payload) {
+  detailModal.value?.open(payload)
+}
+
+function handleJumpEntity({ mode: targetMode, id }) {
+  mode.value = targetMode
+  secondaryFilter.value = ''
+  searchQuery.value = ''
+  nextTick(() => {
+    selectedEntityId.value = id
+  })
 }
 
 async function handleExportPng() {
@@ -370,6 +385,7 @@ async function handleExportPng() {
           :active-filter="activeFilter"
           :capturing-png="capturingPng"
           @move-entry="handleMoveEntry"
+          @inspect-lesson="handleInspectLesson"
         />
       </div>
 
@@ -519,6 +535,7 @@ async function handleExportPng() {
       </div>
     </template>
 
+    <LessonDetailModal ref="detailModal" @jump-entity="handleJumpEntity" />
     <ActionModal ref="modalRef" />
   </div>
 </template>
