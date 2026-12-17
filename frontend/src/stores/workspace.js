@@ -72,10 +72,23 @@ function readSavedSchedules() {
 }
 
 function writeSavedSchedules(list) {
+  const trimmed = list.slice(0, 15)
   try {
-    localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(list.slice(0, 12)))
+    localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(trimmed))
+    return true
   } catch {
-    /* ignore */
+    // Fallback: strip optional logo data URLs from older snapshots if storage is near quota
+    try {
+      const compact = trimmed.map((snap, idx) =>
+        idx === 0
+          ? snap
+          : { ...snap, meta: { ...(snap.meta || {}), logoDataUrl: '' } },
+      )
+      localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(compact))
+      return true
+    } catch {
+      return false
+    }
   }
 }
 
@@ -600,17 +613,21 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function saveCurrentSchedule(name) {
-    if (!scheduleResult.value) return
+    if (!scheduleResult.value) return null
     const snapshot = {
       id: `saved-${Date.now()}`,
-      name: name || `Seed ${scheduleResult.value.seed} [${(scheduleResult.value.specialRules || []).join('+')}]`,
+      name:
+        String(name || '').trim() ||
+        `Seed #${scheduleResult.value.seed} [${(scheduleResult.value.specialRules || []).join('+') || 'H1–H10'}]`,
       savedAt: new Date().toISOString(),
       meta: { ...meta.value },
       specialRules: [...specialRules.value],
+      customConstraints: customConstraints.value.map((c) => ({ ...c })),
+      splitBreaks: [...splitBreaks.value],
       datasets: cloneDatasets(datasets.value),
       result: JSON.parse(JSON.stringify(scheduleResult.value)),
     }
-    savedSchedules.value = [snapshot, ...savedSchedules.value].slice(0, 12)
+    savedSchedules.value = [snapshot, ...savedSchedules.value].slice(0, 15)
     writeSavedSchedules(savedSchedules.value)
     return snapshot
   }
@@ -620,16 +637,45 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (!found) return false
     datasets.value = cloneDatasets(found.datasets)
     meta.value = { ...meta.value, ...found.meta }
+    if (typeof found.meta?.logoDataUrl === 'string') {
+      writeStoredLogo(found.meta.logoDataUrl)
+    }
     if (Array.isArray(found.specialRules)) specialRules.value = [...found.specialRules]
+    if (Array.isArray(found.customConstraints)) {
+      customConstraints.value = found.customConstraints.map((c) => ({ ...c }))
+    }
     scheduleResult.value = {
       ...JSON.parse(JSON.stringify(found.result)),
       isLoadedSnapshot: true,
     }
     scheduleUndoStack.value = []
-    splitBreaks.value = []
+    splitBreaks.value = Array.isArray(found.splitBreaks) ? [...found.splitBreaks] : []
     writeSessionSchedule(scheduleResult.value)
-    writeSplitBreaks([])
+    writeSplitBreaks(splitBreaks.value)
     return true
+  }
+
+  function exportSavedSchedulePayload(id) {
+    const found = savedSchedules.value.find((s) => s.id === id)
+    if (!found) return null
+    return {
+      version: 2,
+      schema: 'AI60-FINAL',
+      exportedAt: new Date().toISOString(),
+      snapshotName: found.name,
+      meta: found.meta || meta.value,
+      datasets: found.datasets,
+      fileNames: {},
+      specialRules: found.specialRules || [],
+      customConstraints: found.customConstraints || [],
+      seedMode: 'fixed',
+      fixedSeed: found.result?.seed ?? 42,
+      solveStrategy: solveStrategy.value,
+      timeLimitSec: timeLimitSec.value,
+      cleansingLog: [],
+      scheduleResult: found.result,
+      splitBreaks: found.splitBreaks || [],
+    }
   }
 
   function deleteSavedSchedule(id) {
@@ -1054,6 +1100,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     saveCurrentSchedule,
     loadSavedSchedule,
     deleteSavedSchedule,
+    exportSavedSchedulePayload,
     splitScheduleBlock,
     mergeScheduleAdjacent,
     mergeAllSplitBlocks,

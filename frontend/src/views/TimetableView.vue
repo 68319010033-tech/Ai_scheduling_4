@@ -5,6 +5,7 @@ import { toPng } from 'html-to-image'
 import {
   ArrowRight,
   BarChart3,
+  BookmarkPlus,
   Camera,
   CheckCircle2,
   Columns2,
@@ -17,6 +18,7 @@ import {
   Users,
 } from 'lucide-vue-next'
 import LessonDetailModal from '../components/LessonDetailModal.vue'
+import SavedSchedulesPanel from '../components/SavedSchedulesPanel.vue'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { triggerBlobDownload } from '../lib/csv'
@@ -44,6 +46,7 @@ const showKpiDetails = ref(true)
 
 const gridComp = ref(null)
 const detailModal = ref(null)
+const savedPanelRef = ref(null)
 const modalRef = ref(null)
 
 const kpi = computed(() => ws.liveAudit?.kpi || null)
@@ -169,6 +172,18 @@ function handleJumpEntity({ mode: targetMode, id }) {
   })
 }
 
+function handleSavedLoaded() {
+  searchQuery.value = ''
+  secondaryFilter.value = ''
+  toolMode.value = 'normal'
+  gridComp.value?.cancelSelection()
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function scrollToSavePanel() {
+  savedPanelRef.value?.focusSaveInput()
+}
+
 async function handleExportPng() {
   const targetEl = gridComp.value?.tableWrapRef
   if (!targetEl || !activeEntity.value) return
@@ -215,6 +230,16 @@ async function handleExportPng() {
       >
         <Undo2 class="size-4" />
         <span>{{ tr(`ย้อนย้าย (${ws.undoMoveCount})`, `Undo Move (${ws.undoMoveCount})`) }}</span>
+      </button>
+
+      <button
+        v-if="ws.hasSchedule"
+        type="button"
+        class="btn-ghost"
+        @click="scrollToSavePanel"
+      >
+        <BookmarkPlus class="size-4" />
+        <span>{{ tr('บันทึกชุดตาราง', 'Save Set') }}</span>
       </button>
 
       <button
@@ -575,22 +600,26 @@ async function handleExportPng() {
         </div>
       </section>
 
-      <!-- Action Bar -->
-      <div class="action-bar">
-        <div>
-          <p class="text-sm font-bold text-slate-800">
-            {{ tr('พร้อมส่งออกตารางเรียนเป็นไฟล์เอกสารและข้อมูล CSV', 'Ready to export timetable documents and CSV data') }}
-          </p>
-          <p class="text-xs text-slate-600">
-            {{ tr('รองรับไฟล์ CSV มาตรฐาน, Excel (.xlsx), Word (.docx), PDF พร้อมพิมพ์ และชุดข้อมูลที่ทำความสะอาดแล้ว', 'Supports standard CSV, Excel, Word, direct PDF, and Cleaned Data ZIP.') }}
-          </p>
-        </div>
-        <button type="button" class="btn" @click="router.push('/export')">
-          <span>{{ tr('ถัดไป: ส่งออกเอกสาร', 'Next: Export Documents') }}</span>
-          <ArrowRight class="size-4" />
-        </button>
-      </div>
+      <!-- Saved Timetable Sets & Portable JSON Save/Load (Always available, even before generating) -->
     </template>
+
+    <SavedSchedulesPanel ref="savedPanelRef" class="mt-5" @loaded="handleSavedLoaded" />
+
+    <!-- Action Bar -->
+    <div v-if="ws.hasSchedule" class="action-bar">
+      <div>
+        <p class="text-sm font-bold text-slate-800">
+          {{ tr('พร้อมส่งออกตารางเรียนเป็นไฟล์เอกสารและข้อมูล CSV', 'Ready to export timetable documents and CSV data') }}
+        </p>
+        <p class="text-xs text-slate-600">
+          {{ tr('รองรับไฟล์ CSV มาตรฐาน, Excel (.xlsx), Word (.docx), PDF พร้อมพิมพ์ และชุดข้อมูลที่ทำความสะอาดแล้ว', 'Supports standard CSV, Excel, Word, direct PDF, and Cleaned Data ZIP.') }}
+        </p>
+      </div>
+      <button type="button" class="btn" @click="router.push('/export')">
+        <span>{{ tr('ถัดไป: ส่งออกเอกสาร', 'Next: Export Documents') }}</span>
+        <ArrowRight class="size-4" />
+      </button>
+    </div>
 
     <LessonDetailModal
       ref="detailModal"
