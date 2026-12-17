@@ -1,0 +1,27 @@
+{
+  "name": "ai-scheduling-4-backend",
+  "version": "1.0.0",
+  "description": "AI60-FINAL Smart Campus Automated Timetable Scheduling Backend (Express 5 ESM + OR-Tools CP-SAT + Dual Store)",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "smoke": "node scripts/smoke-test.js",
+    "benchmark": "node scripts/benchmark.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
+    "express": "^5.1.0",
+    "firebase-admin": "^13.2.0",
+    "google-auth-library": "^9.15.1",
+    "jsonwebtoken": "^9.0.2"
+  }
+}
