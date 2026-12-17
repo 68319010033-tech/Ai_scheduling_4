@@ -89,7 +89,7 @@ async function handleRunSolver() {
       datasets: ws.datasets,
       specialRules: [...ws.specialRules],
       customConstraints: ws.customConstraints,
-      strategy: ws.solveStrategy,
+      strategy: 'agentic',
       seed: effectiveSeed,
       timeLimitSec: Number(ws.timeLimitSec) || 20,
       signal: abortController.signal,
@@ -434,22 +434,6 @@ async function handleDeleteSaved(snap) {
                 <span>{{ tr('สุ่มเลข', 'Roll') }}</span>
               </button>
             </div>
-          </div>
-
-          <!-- Solver Strategy -->
-          <div v-if="auth.isBackendSession" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
-            <label for="solver-strategy" class="block text-xs font-semibold text-slate-700">
-              {{ tr('โหมดอัลกอริทึมจัดตาราง', 'Scheduling Algorithm') }}
-            </label>
-            <select
-              id="solver-strategy"
-              v-model="ws.solveStrategy"
-              class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-            >
-              <option value="agentic">{{ tr('AI อัจฉริยะ + ปรับแก้ตารางอัตโนมัติ (แนะนำ)', 'Smart AI + Adaptive Repair (Recommended)') }}</option>
-              <option value="cpsat">{{ tr('จัดตารางมาตรฐาน (CP-SAT)', 'Standard CP-SAT Solver') }}</option>
-              <option value="greedy">{{ tr('จัดตารางแบบเร็ว (Greedy)', 'Fast Greedy Heuristic') }}</option>
-            </select>
           </div>
 
           <div class="mt-5 flex gap-2">
