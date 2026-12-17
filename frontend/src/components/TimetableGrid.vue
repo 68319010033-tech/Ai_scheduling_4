@@ -128,14 +128,13 @@ function line1Text(entry) {
 
 function line2Text(entry) {
   if (!entry) return ''
-  if (props.mode === 'teacher') return entry.group_name || entry.group_id || ''
-  return entry.teacher_name || entry.teacher_id || ''
+  return entry.subject_name || entry.subject_id || ''
 }
 
 function line3Text(entry) {
   if (!entry) return ''
-  if (props.mode === 'room') return entry.group_name || entry.group_id || ''
-  return entry.room_name || entry.room_id || ''
+  if (props.mode === 'teacher') return entry.group_name || entry.group_id || ''
+  return entry.teacher_name || entry.teacher_id || ''
 }
 
 function matchesFilter(entry) {

@@ -406,21 +406,17 @@ export function buildFormalEntityHeader({ entity, mode, datasets = {}, entityEnt
 /**
  * Format the 3 centered lines of a formal timetable cell:
  * Line 1: subject_id
- * Line 2: teacher_name (or group_name in Teacher view)
- * Line 3: [room_name] (or [group_name] in Room view)
+ * Line 2: subject_name
+ * Line 3: teacher_name (or group_name in Teacher view)
  */
 export function formatFormalCellLines(entry, mode) {
   if (!entry) return []
   const line1 = entry.subject_id || ''
-  const line2 =
+  const line2 = entry.subject_name || entry.subject_id || ''
+  const line3 =
     mode === 'teacher'
       ? entry.group_name || entry.group_id || ''
       : entry.teacher_name || entry.teacher_id || ''
-  const line3Raw =
-    mode === 'room'
-      ? entry.group_name || entry.group_id || ''
-      : entry.room_name || entry.room_id || ''
-  const line3 = line3Raw ? `[${line3Raw}]` : ''
   return [line1, line2, line3]
 }
 

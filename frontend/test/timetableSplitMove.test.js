@@ -222,9 +222,9 @@ test('formal export helpers build 2-column summary with totals and bracketed roo
   assert.equal(summary.totals.hours, 33)
 
   const linesGroup = formatFormalCellLines(entries[0], 'group')
-  assert.deepEqual(linesGroup, ['21901-1001', 'ครูสมชาย', '[ห้อง 101]'])
+  assert.deepEqual(linesGroup, ['21901-1001', 'รายวิชา 1', 'ครูสมชาย'])
   const linesTeacher = formatFormalCellLines(entries[0], 'teacher')
-  assert.deepEqual(linesTeacher, ['21901-1001', 'ปวส.1 IT', '[ห้อง 101]'])
+  assert.deepEqual(linesTeacher, ['21901-1001', 'รายวิชา 1', 'ปวส.1 IT'])
 
   const header = buildFormalEntityHeader({
     entity: { id: 'G1', code: 'G1', name: 'ปวส.1 IT' },
