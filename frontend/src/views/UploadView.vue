@@ -7,12 +7,12 @@ import {
   ChevronDown,
   Cloud,
   Eye,
-  FolderOpen,
   Loader2,
   Sparkles,
   Trash2,
   UploadCloud,
 } from 'lucide-vue-next'
+import CsvFileUploader from '../components/CsvFileUploader.vue'
 import SampleFilesModal from '../components/SampleFilesModal.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import WorkspaceBackup from '../components/WorkspaceBackup.vue'
@@ -30,8 +30,6 @@ const loadingBackendSample = ref(false)
 const sampleMenuOpen = ref(false)
 const sampleMenuRef = ref(null)
 
-const isDragging = ref(false)
-const fileInput = ref(null)
 const singleFileInput = ref(null)
 const pendingSingleKey = ref(null)
 
@@ -41,17 +39,22 @@ const modalRef = ref(null)
 
 const summary = computed(() => ws.validationReport.summary)
 
-async function importFiles(fileList, forcedKey = null) {
+async function importFiles(fileList, onProgress = null, forcedKey = null) {
   const files = Array.from(fileList || [])
-  if (files.length === 0) return
+  if (files.length === 0) return { okCount: 0, failCount: 0 }
 
   const results = []
-  for (const file of files) {
+  let okCount = 0
+  let failCount = 0
+
+  for (let idx = 0; idx < files.length; idx += 1) {
+    const file = files[idx]
     try {
       const text = await file.text()
       const { headers, rows } = parseCsvText(text)
       const detected = forcedKey || detectDatasetType(headers, file.name)
       if (!detected) {
+        failCount += 1
         results.push({
           ok: false,
           message: tr(
@@ -59,37 +62,31 @@ async function importFiles(fileList, forcedKey = null) {
             `Unrecognized CSV headers in "${file.name}" (found: ${headers.join(', ') || 'empty'})`,
           ),
         })
-        continue
+      } else {
+        const normalized = mapRowsToSchema(detected, rows)
+        ws.setTableRows(detected, normalized, file.name)
+        const schema = DATASET_SCHEMAS[detected]
+        okCount += 1
+        results.push({
+          ok: true,
+          message: tr(
+            `นำเข้า "${file.name}" → ${schema.fileName} (${normalized.length} แถว) สำเร็จ`,
+            `Imported "${file.name}" → ${schema.fileName} (${normalized.length} rows)`,
+          ),
+        })
       }
-      const normalized = mapRowsToSchema(detected, rows)
-      ws.setTableRows(detected, normalized, file.name)
-      const schema = DATASET_SCHEMAS[detected]
-      results.push({
-        ok: true,
-        message: tr(
-          `นำเข้า "${file.name}" → ${schema.fileName} (${normalized.length} แถว) สำเร็จ`,
-          `Imported "${file.name}" → ${schema.fileName} (${normalized.length} rows)`,
-        ),
-      })
     } catch {
+      failCount += 1
       results.push({
         ok: false,
         message: tr(`อ่านไฟล์ "${file.name}" ไม่สำเร็จ`, `Failed to read "${file.name}"`),
       })
     }
+    onProgress?.(((idx + 1) / files.length) * 90)
   }
 
   uploadFeedback.value = results
-}
-
-function handleDrop(event) {
-  isDragging.value = false
-  importFiles(event.dataTransfer?.files)
-}
-
-function handleMultiPick(event) {
-  importFiles(event.target.files)
-  event.target.value = ''
+  return { okCount, failCount }
 }
 
 function triggerSingleUpload(key) {
@@ -100,7 +97,7 @@ function triggerSingleUpload(key) {
 function handleSinglePick(event) {
   const key = pendingSingleKey.value
   pendingSingleKey.value = null
-  if (key) importFiles(event.target.files, key)
+  if (key) importFiles(event.target.files, null, key)
   event.target.value = ''
 }
 
@@ -288,50 +285,17 @@ onBeforeUnmount(() => {
       </div>
     </WorkflowHeader>
 
-    <!-- Multi-file Dropzone -->
-    <section
-      class="card upload-dropzone border-2 border-dashed transition-colors"
-      :class="isDragging ? 'border-primary-600 bg-emerald-50/70' : 'border-emerald-300/80 hover:border-primary-600'"
-      @dragover.prevent="isDragging = true"
-      @dragleave.prevent="isDragging = false"
-      @drop.prevent="handleDrop"
-    >
-      <div class="flex flex-col items-center py-5 text-center">
-        <div class="icon-tile size-14 rounded-2xl">
-          <UploadCloud class="size-7" />
-        </div>
-        <h2 class="mt-3 text-lg font-bold">
-          {{ tr('ลากวางไฟล์ CSV ทั้ง 7 ไฟล์ที่นี่ เพื่อนำเข้าทันที', 'Drag & drop all 7 CSV files here to import immediately') }}
-        </h2>
-        <p class="mt-1 max-w-2xl text-xs text-slate-600">
-          {{
-            tr(
-              'รองรับไฟล์ teacher.csv, room.csv, student_group.csv, teach.csv, timeslot.csv, register.csv และ subject.csv',
-              'Supports teacher, room, student_group, teach, timeslot, register, and subject CSV files.',
-            )
-          }}
-        </p>
-        <div class="mt-4 flex flex-wrap justify-center gap-2">
-          <button type="button" class="btn" @click="fileInput?.click()">
-            <FolderOpen class="size-4" />
-            <span>{{ tr('เลือกไฟล์ CSV (เลือกพร้อมกันได้ 7 ไฟล์)', 'Browse CSV Files (Multi-Select)') }}</span>
-          </button>
-          <button
-            v-if="ws.loadedDatasetCount > 0"
-            type="button"
-            class="btn-ghost text-red-600"
-            @click="handleClearAll"
-          >
-            <Trash2 class="size-4" />
-            <span>{{ tr('ล้างชุดข้อมูลเพื่อเริ่มนำเข้าใหม่', 'Reset for New Dataset') }}</span>
-          </button>
-        </div>
-        <input ref="fileInput" type="file" accept=".csv,text/csv" multiple class="hidden" @change="handleMultiPick" />
-        <input ref="singleFileInput" type="file" accept=".csv,text/csv" class="hidden" @change="handleSinglePick" />
-      </div>
+    <!-- Interactive Multi-File CSV Uploader -->
+    <CsvFileUploader
+      :has-loaded-data="ws.loadedDatasetCount > 0"
+      :on-import-files="importFiles"
+      @clear-all="handleClearAll"
+    />
+    <input ref="singleFileInput" type="file" accept=".csv,text/csv" class="hidden" @change="handleSinglePick" />
 
-      <!-- Saved Feedback -->
-      <div v-if="uploadFeedback.length > 0" class="mt-4 grid gap-2 border-t border-slate-200 pt-4 sm:grid-cols-2">
+    <!-- Saved Feedback -->
+    <section v-if="uploadFeedback.length > 0" class="card mt-4">
+      <div class="grid gap-2 sm:grid-cols-2">
         <div
           v-for="(item, idx) in uploadFeedback"
           :key="idx"
@@ -495,10 +459,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.workspace .upload-dropzone {
-  background: linear-gradient(180deg, #ffffff 0%, #f1faf5 100%);
-}
-
 .workspace .upload-metric-card {
   background: linear-gradient(180deg, #ffffff 0%, #eaf7f1 100%);
   border-color: #bfe3d3;
@@ -512,10 +472,6 @@ onBeforeUnmount(() => {
 .workspace .dataset-card-empty {
   background: linear-gradient(180deg, #ffffff 0%, #ebf2ef 100%);
   border-color: #cbd5e1;
-}
-
-:global(:root[data-theme="dark"]) .workspace .upload-dropzone {
-  background: linear-gradient(180deg, #13211e 0%, #162924 100%);
 }
 
 :global(:root[data-theme="dark"]) .workspace .upload-metric-card {
