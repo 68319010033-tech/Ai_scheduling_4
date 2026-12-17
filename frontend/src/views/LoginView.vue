@@ -21,8 +21,8 @@ const auth = useAuth()
 
 const mode = ref('login') // 'login' | 'register' | 'forgot' | 'reset'
 const displayName = ref('')
-const email = ref('demo@ai-scheduling.local')
-const password = ref('DemoPass1234!')
+const email = ref('')
+const password = ref('')
 const resetToken = ref('')
 const showPassword = ref(false)
 const submitting = ref(false)
@@ -151,6 +151,7 @@ async function handleQuickDemo() {
 
 function switchMode(nextMode) {
   mode.value = nextMode
+  password.value = ''
   fieldErrors.value = {}
   formError.value = ''
   formSuccess.value = ''
@@ -341,7 +342,7 @@ onMounted(async () => {
               type="email"
               autocomplete="email"
               class="auth-input w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm"
-              placeholder="demo@ai-scheduling.local"
+              :placeholder="tr('กรอกอีเมลของคุณ', 'Enter your email')"
             />
           </div>
           <p v-if="fieldErrors.email" role="alert" class="mt-1 text-xs text-red-600">
