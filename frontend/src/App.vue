@@ -30,7 +30,7 @@ const logoutModal = ref(null)
 
 const navItems = computed(() => [
   { to: '/', label: tr('ภาพรวม', 'Dashboard'), icon: LayoutDashboard },
-  { to: '/guide', label: tr('คู่มือและไฟล์ตัวอย่าง', 'Guide & Samples'), icon: BookOpen },
+  { to: '/guide', label: tr('คู่มือ', 'Guide'), icon: BookOpen },
   { to: '/upload', label: tr('นำเข้าข้อมูล', 'Upload Data'), icon: UploadCloud },
   { to: '/validate', label: tr('ตรวจสอบและแก้ไข', 'Validate & Fix'), icon: ShieldCheck },
   { to: '/generate', label: tr('ตั้งค่าและจัดตาราง', 'Generate Schedule'), icon: SlidersHorizontal },
@@ -81,7 +81,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <RouterView v-if="route.name === 'login'" />
+  <RouterView v-if="route.name === 'login' || route.name === 'reset-password'" />
 
   <div v-else class="min-h-dvh">
     <!-- Desktop Collapsible Sidebar -->
@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="min-w-0 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
           <p class="truncate text-sm font-bold text-white">{{ tr('จัดตารางเรียน AI', 'AI Timetable') }}</p>
-          <p class="truncate text-[11px] text-emerald-200/80">Ai_scheduling_4</p>
+          <p class="truncate text-[11px] text-emerald-200/80">{{ tr('ระบบจัดตารางสอน', 'Smart Scheduler') }}</p>
         </div>
       </div>
 

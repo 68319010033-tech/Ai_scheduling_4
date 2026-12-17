@@ -67,8 +67,8 @@ async function handleFileSelected(event) {
         <p class="mt-0.5 text-xs text-slate-600">
           {{
             tr(
-              'เก็บครบทั้ง 6 ตาราง CSV, กฎที่ตั้งค่า, ข้อจำกัดกำหนดเอง, ค่า Seed และตารางเรียนล่าสุดไว้ในไฟล์เดียว',
-              'Bundles all 6 CSV tables, rule settings, custom constraints, seed, and latest schedule into one portable JSON file.',
+              'เก็บครบทั้ง 7 ตาราง CSV, กฎที่ตั้งค่า, ข้อจำกัดกำหนดเอง, ค่า Seed และตารางเรียนล่าสุดไว้ในไฟล์เดียว',
+              'Bundles all 7 CSV tables, rule settings, custom constraints, seed, and latest schedule into one portable JSON file.',
             )
           }}
         </p>

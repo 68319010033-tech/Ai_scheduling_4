@@ -28,6 +28,8 @@ function makeIssue({
   category,
   fixType = null,
   suggestedValue = null,
+  duplicateOfRow = null,
+  rowSummary = '',
   messageTh,
   messageEn,
 }) {
@@ -41,6 +43,8 @@ function makeIssue({
     category, // 'auto' | 'manual'
     fixType, // 'trim' | 'delete_row' | null
     suggestedValue,
+    duplicateOfRow,
+    rowSummary,
     messageTh,
     messageEn,
   }
@@ -179,6 +183,7 @@ export function validateDatasets(datasets) {
             code: 'BLANK_ROW',
             category: 'auto',
             fixType: 'delete_row',
+            rowSummary: '(แถวว่าง)',
             messageTh: `แถวที่ ${rowIndex + 1} เป็นแถวว่างทั้งหมด สามารถลบออกอัตโนมัติได้`,
             messageEn: `Row ${rowIndex + 1} is completely blank and can be safely removed.`,
           }),
@@ -186,7 +191,7 @@ export function validateDatasets(datasets) {
         return
       }
 
-      // 1b. Leading/trailing whitespace in any cell -> safely auto-fixable per Rule 4.2
+      // 1b. Leading/trailing whitespace in any cell -> safely auto-fixable
       const trimmedRow = {}
       for (const col of schema.columns) {
         const rawVal = String(row?.[col] ?? '')
@@ -203,18 +208,19 @@ export function validateDatasets(datasets) {
               category: 'auto',
               fixType: 'trim',
               suggestedValue: cleanVal,
-              messageTh: `พบช่องว่างหน้า/หลังในคอลัมน์ ${col} ("${rawVal}") — อนุญาตให้ตัดช่องว่างอัตโนมัติตามกติกาข้อ 4.2`,
-              messageEn: `Leading/trailing whitespace in ${col} ("${rawVal}") — safely trimmable per Rule 4.2.`,
+              messageTh: `พบช่องว่างส่วนเกินหน้า/หลังในคอลัมน์ ${col} — สามารถตัดช่องว่างออกอัตโนมัติได้`,
+              messageEn: `Extra leading/trailing spaces in ${col} — can be trimmed automatically.`,
             }),
           )
         }
       }
       trimmedByTable[key].push({ rowIndex, row: trimmedRow })
 
-      // 1c. Exact duplicate row (identical across all columns after trim) -> safely auto-deletable per Rule 4.2
+      // 1c. Exact duplicate row (identical across all columns after trim) -> safely auto-deletable
       const sig = trimmedRowSignature(trimmedRow, schema.columns)
       if (seenExact.has(sig)) {
         const firstIdx = seenExact.get(sig)
+        const previewValues = schema.columns.map((c) => trimmedRow[c]).filter(Boolean).join(' • ')
         push(
           makeIssue({
             table: key,
@@ -224,8 +230,10 @@ export function validateDatasets(datasets) {
             code: 'EXACT_DUPLICATE_ROW',
             category: 'auto',
             fixType: 'delete_row',
-            messageTh: `แถวที่ ${rowIndex + 1} ซ้ำกับแถวที่ ${firstIdx + 1} ทุกช่องหลังตัดช่องว่าง — ลบแถวซ้ำอัตโนมัติได้ตามกติกาข้อ 4.2`,
-            messageEn: `Row ${rowIndex + 1} duplicates row ${firstIdx + 1} identically after trim — safely removable per Rule 4.2.`,
+            duplicateOfRow: firstIdx + 1,
+            rowSummary: previewValues,
+            messageTh: `แถวที่ ${rowIndex + 1} มีข้อมูลซ้ำกับแถวที่ ${firstIdx + 1} ทุกคอลัมน์ — สามารถลบแถวซ้ำออกอัตโนมัติได้`,
+            messageEn: `Row ${rowIndex + 1} is an exact duplicate of row ${firstIdx + 1} — can be safely removed.`,
           }),
         )
         return
@@ -245,8 +253,8 @@ export function validateDatasets(datasets) {
               currentValue: pkVal,
               code: 'MISSING_PK',
               category: 'manual',
-              messageTh: `แถวที่ ${rowIndex + 1} ขาดรหัสหลัก (${pkField}) — ห้ามเดาค่าตามกติกาข้อ 4.3`,
-              messageEn: `Row ${rowIndex + 1} is missing primary key (${pkField}) — never auto-guessed (Rule 4.3).`,
+              messageTh: `แถวที่ ${rowIndex + 1} ขาดรหัสหลัก (${pkField}) — กรุณากรอกข้อมูลให้ครบ`,
+              messageEn: `Row ${rowIndex + 1} is missing primary key (${pkField}) — please fill in manually.`,
             }),
           )
         } else if (seenPk.has(pkVal)) {
@@ -258,8 +266,8 @@ export function validateDatasets(datasets) {
               currentValue: pkVal,
               code: 'CONFLICTING_DUPLICATE_PK',
               category: 'manual',
-              messageTh: `รหัสหลัก "${pkVal}" ซ้ำกับแถวที่ ${seenPk.get(pkVal) + 1} แต่ข้อมูลอื่นต่างกัน — ห้ามแก้เดา ต้องรายงานกรรมการ`,
-              messageEn: `Duplicate key "${pkVal}" conflicts with row ${seenPk.get(pkVal) + 1} — report to judges.`,
+              messageTh: `รหัสหลัก "${pkVal}" ซ้ำกับแถวที่ ${seenPk.get(pkVal) + 1} แต่รายละเอียดอื่นต่างกัน — กรุณาตรวจสอบและแก้ไขด้วยตนเอง`,
+              messageEn: `Duplicate key "${pkVal}" conflicts with row ${seenPk.get(pkVal) + 1} — please review manually.`,
             }),
           )
         } else {

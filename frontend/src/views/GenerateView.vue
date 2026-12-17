@@ -23,15 +23,19 @@ import CustomConstraintsEditor from '../components/CustomConstraintsEditor.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { tr } from '../lib/preferences'
 import { HARD_CONSTRAINTS_META, SPECIAL_CONSTRAINTS_META } from '../lib/schemas'
-import { generateScheduleRequest } from '../services/schedulerService'
+import { generateScheduleRequest, runLiveBackendBenchmark } from '../services/schedulerService'
+import { useAuth } from '../stores/auth'
 import { useWorkspaceStore } from '../stores/workspace'
 
 const router = useRouter()
+const auth = useAuth()
 const ws = useWorkspaceStore()
 
 const status = ref('idle') // 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 const progressPct = ref(0)
 const progressLabel = ref('')
+const queueInfo = ref(null)
+const runningBenchmark = ref(false)
 const errorMessage = ref('')
 const snapshotName = ref('')
 const showAllHardRules = ref(false)
@@ -58,6 +62,7 @@ async function handleRunSolver() {
   status.value = 'running'
   progressPct.value = 5
   progressLabel.value = tr('เริ่มต้นระบบจัดตาราง AI...', 'Initializing AI Scheduler...')
+  queueInfo.value = null
   errorMessage.value = ''
 
   const effectiveSeed =
@@ -70,15 +75,30 @@ async function handleRunSolver() {
   abortController = new AbortController()
 
   try {
+    let datasetId = null
+    const useBackend = auth.isBackendSession
+    if (useBackend) {
+      progressLabel.value = tr('กำลังเตรียมชุดข้อมูล 7 ตารางเพื่อประมวลผล...', 'Preparing 7 datasets for scheduling...')
+      const synced = await ws.syncDatasetToBackend({ autoCleanse: true })
+      datasetId = synced?.id || ws.backendDatasetId
+    }
+
     const result = await generateScheduleRequest({
+      useBackend,
+      datasetId,
       datasets: ws.datasets,
       specialRules: [...ws.specialRules],
       customConstraints: ws.customConstraints,
+      strategy: ws.solveStrategy,
       seed: effectiveSeed,
+      timeLimitSec: Number(ws.timeLimitSec) || 20,
       signal: abortController.signal,
       onProgress: (pct, thMsg, enMsg) => {
         progressPct.value = pct
         progressLabel.value = tr(thMsg, enMsg)
+      },
+      onQueueStatus: (q) => {
+        queueInfo.value = q
       },
     })
     ws.setScheduleResult(result)
@@ -93,6 +113,31 @@ async function handleRunSolver() {
     }
   } finally {
     abortController = null
+    queueInfo.value = null
+  }
+}
+
+async function handleRunBackendBenchmark() {
+  if (!auth.isBackendSession || !ws.isReadyToGenerate || runningBenchmark.value) return
+  runningBenchmark.value = true
+  try {
+    const synced = await ws.syncDatasetToBackend({ autoCleanse: true })
+    const datasetId = synced?.id || ws.backendDatasetId
+    const seed = ws.scheduleResult?.seed ?? ws.fixedSeed ?? 42
+    const bmk = await runLiveBackendBenchmark({
+      datasetId,
+      specialRules: [...ws.specialRules],
+      seed,
+      timeLimitSec: Math.min(30, Number(ws.timeLimitSec) || 15),
+    })
+    ws.attachBenchmarkResult(bmk)
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('ไม่สามารถเปรียบเทียบประสิทธิภาพการจัดตารางได้ในขณะนี้', 'Performance comparison failed right now.'),
+      { title: tr('เปรียบเทียบไม่สำเร็จ', 'Comparison Error'), tone: 'error' },
+    )
+  } finally {
+    runningBenchmark.value = false
   }
 }
 
@@ -138,11 +183,11 @@ async function handleDeleteSaved(snap) {
 <template>
   <div class="workspace">
     <WorkflowHeader
-      :title="tr('ตั้งค่าเงื่อนไข A–E และประมวลผลจัดตาราง AI', 'Configure Special Rules A–E & Run AI Solver')"
+      :title="tr('ตั้งค่าเงื่อนไขและจัดตารางเรียนอัตโนมัติ', 'Configure Rules & Generate Timetable')"
       :description="
         tr(
-          'บังคับใช้ Hard Constraints H1–H10 เสมอ เลือกเงื่อนไขพิเศษที่จับสลาก (2 จาก 5 ข้อ A–E) ตั้ง Seed ทำซ้ำได้ พร้อมเปรียบเทียบ Baseline vs AI และตรวจสอบอิสระทุกข้อ',
-          'Always enforces H1–H10 hard constraints. Select any drawn Special Constraints (A–E), set reproducible Seed, benchmark Baseline vs AI, and audit every rule.',
+          'ระบบบังคับใช้กฎพื้นฐานไม่ให้ตารางชนกันโดยอัตโนมัติ คุณสามารถเลือกเปิด–ปิดเงื่อนไขเสริม เพิ่มข้อจำกัดเฉพาะบุคคลหรือห้องเรียน และตรวจสอบผลลัพธ์ได้ทันที',
+          'Automatically enforces core clash-free rules. Toggle optional school policies, add custom teacher/room constraints, and verify results instantly.',
         )
       "
     >
@@ -214,9 +259,9 @@ async function handleDeleteSaved(snap) {
           <div class="flex items-start gap-3">
             <div class="icon-tile !bg-white"><ShieldCheck class="size-5" /></div>
             <div>
-              <p class="section-label">{{ tr('เงื่อนไขบังคับทุกทีม (เปิดบังคับอัตโนมัติ)', 'MANDATORY HARD CONSTRAINTS (ALWAYS ENFORCED)') }}</p>
+              <p class="section-label">{{ tr('เงื่อนไขพื้นฐานของระบบ (เปิดใช้อัตโนมัติ)', 'CORE SCHEDULING RULES (ALWAYS ACTIVE)') }}</p>
               <h2 class="mt-0.5 text-base font-bold">
-                {{ tr('H1–H10: ครบคาบ • ห้ามคาบ 5 • กลุ่ม ≤ 8/วัน • ครู ≤ 6/วัน & 26/สัปดาห์ • ครูคนเดิมตลอดสัปดาห์', 'H1–H10: Complete • No P5 • Group ≤ 8/d • Teacher ≤ 6/d & 26/wk • Single Teacher per Pair') }}
+                {{ tr('H1–H10: ครบคาบ • เว้นพักเที่ยง • กลุ่ม ≤ 8/วัน • ครู ≤ 6/วัน & 26/สัปดาห์ • ครูคนเดิมตลอดสัปดาห์', 'H1–H10: Complete • Lunch Break • Group ≤ 8/d • Teacher ≤ 6/d & 26/wk • Single Teacher per Pair') }}
               </h2>
             </div>
           </div>
@@ -246,13 +291,13 @@ async function handleDeleteSaved(snap) {
         </div>
       </section>
 
-      <!-- Special Constraints A–E (Draw 2 of 5) -->
+      <!-- Optional Policy Constraints A–E -->
       <section class="card mt-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p class="section-label">{{ tr('เงื่อนไขพิเศษ จับสลาก 2 จาก 5 ข้อ (AI60-FINAL ข้อ 6)', 'SPECIAL CONSTRAINTS — DRAW 2 OF 5 (SECTION 6)') }}</p>
+            <p class="section-label">{{ tr('เงื่อนไขเสริมตามนโยบายสถานศึกษา (A–E)', 'OPTIONAL SCHOOL POLICIES (A–E)') }}</p>
             <h2 class="mt-0.5 text-lg font-bold">
-              {{ tr('เลือกเงื่อนไขพิเศษที่กรรมการประกาศ (เลือกได้อิสระโดยไม่ต้องแก้โค้ด)', 'Toggle Drawn Special Constraints (Zero Code Changes)') }}
+              {{ tr('เลือกเปิด–ปิดเงื่อนไขเพิ่มเติมที่ต้องการใช้งาน', 'Toggle Optional Scheduling Rules') }}
             </h2>
           </div>
           <span
@@ -391,6 +436,22 @@ async function handleDeleteSaved(snap) {
             </div>
           </div>
 
+          <!-- Solver Strategy -->
+          <div v-if="auth.isBackendSession" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+            <label for="solver-strategy" class="block text-xs font-semibold text-slate-700">
+              {{ tr('โหมดอัลกอริทึมจัดตาราง', 'Scheduling Algorithm') }}
+            </label>
+            <select
+              id="solver-strategy"
+              v-model="ws.solveStrategy"
+              class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+            >
+              <option value="agentic">{{ tr('AI อัจฉริยะ + ปรับแก้ตารางอัตโนมัติ (แนะนำ)', 'Smart AI + Adaptive Repair (Recommended)') }}</option>
+              <option value="cpsat">{{ tr('จัดตารางมาตรฐาน (CP-SAT)', 'Standard CP-SAT Solver') }}</option>
+              <option value="greedy">{{ tr('จัดตารางแบบเร็ว (Greedy)', 'Fast Greedy Heuristic') }}</option>
+            </select>
+          </div>
+
           <div class="mt-5 flex gap-2">
             <button
               type="button"
@@ -447,6 +508,14 @@ async function handleDeleteSaved(snap) {
                   :style="{ width: `${progressPct}%` }"
                 />
               </div>
+              <p v-if="queueInfo" class="font-mono text-[11px] text-emerald-800">
+                {{
+                  tr(
+                    `สถานะคิวประมวลผล: กำลังทำงาน ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} • รอคิว ${queueInfo.queuedCount}`,
+                    `Processing Queue: Active ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} • Queued ${queueInfo.queuedCount}`,
+                  )
+                }}
+              </p>
             </div>
 
             <!-- Cancelled -->
@@ -542,7 +611,7 @@ async function handleDeleteSaved(snap) {
                   v-model="snapshotName"
                   type="text"
                   class="min-w-[180px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  :placeholder="tr('ตั้งชื่อชุดตารางเพื่อบันทึกเทียบ (เช่น DATA_A รอบจริง)', 'Snapshot label (e.g. DATA_A Official)')"
+                  :placeholder="tr('ตั้งชื่อชุดตารางเพื่อบันทึกไว้เปรียบเทียบ (เช่น ภาคเรียนที่ 1 แบบที่ 1)', 'Snapshot name (e.g. Term 1 Option A)')"
                 />
                 <button type="button" class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs" @click="handleSaveSnapshot">
                   <Bookmark class="size-3.5" />
@@ -553,44 +622,61 @@ async function handleDeleteSaved(snap) {
 
             <!-- Idle -->
             <div v-else class="mt-6 rounded-2xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-              {{ tr('กดปุ่ม "ประมวลผลจัดตาราง AI" เพื่อสร้างตาราง เปรียบเทียบ Baseline และตรวจสอบ H1–H10 อัตโนมัติ', 'Click "Run AI Scheduler" to generate, benchmark vs Baseline, and audit H1–H10.') }}
+              {{ tr('กดปุ่ม "ประมวลผลจัดตาราง AI" เพื่อสร้างตารางเรียนและตรวจสอบความถูกต้องทุกเงื่อนไขอัตโนมัติ', 'Click "Run AI Scheduler" to generate your timetable and verify all constraints automatically.') }}
             </div>
           </div>
 
           <div v-if="ws.scheduleResult" class="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
             <button type="button" class="btn-ghost" @click="router.push('/export')">
-              {{ tr('ส่งออก output.csv / Excel / PDF', 'Export output.csv / Excel / PDF') }}
+              {{ tr('ส่งออก CSV / Excel / PDF', 'Export CSV / Excel / PDF') }}
             </button>
             <button type="button" class="btn" @click="router.push('/timetable')">
-              <span>{{ tr('เปิดดูตารางและ KPI', 'Open Timetable & KPIs') }}</span>
+              <span>{{ tr('เปิดดูตารางและสถิติ', 'Open Timetable & KPIs') }}</span>
               <ArrowRight class="size-4" />
             </button>
           </div>
         </div>
       </section>
 
-      <!-- AI Benchmark Comparison + Agentic Pipeline Trace (Rubric AI: 20 pts!) -->
+      <!-- Performance Comparison + Processing Log -->
       <section v-if="ws.scheduleResult" class="mt-5 grid gap-5 xl:grid-cols-2">
-        <!-- Baseline vs AI Benchmark Table -->
-        <div v-if="baseline" class="card">
-          <div class="flex items-center gap-2.5">
-            <div class="icon-tile"><GitCompareArrows class="size-5" /></div>
-            <div>
-              <p class="section-label">{{ tr('หลักฐานเปรียบเทียบอัลกอริทึม (AI BENCHMARK)', 'BASELINE VS AI BENCHMARK') }}</p>
-              <h2 class="mt-0.5 text-base font-bold">
-                {{ tr('เทียบ Baseline Greedy vs AI CSP+MRV+Repair (ข้อมูล & Seed เดียวกัน)', 'Baseline Greedy vs AI Solver (Same Data & Seed)') }}
-              </h2>
+        <!-- Basic vs AI Comparison Table -->
+        <div class="card">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <div class="icon-tile"><GitCompareArrows class="size-5" /></div>
+              <div>
+                <p class="section-label">{{ tr('เปรียบเทียบประสิทธิภาพการจัดตาราง', 'SCHEDULER PERFORMANCE COMPARISON') }}</p>
+                <h2 class="mt-0.5 text-base font-bold">
+                  {{
+                    baseline?.source === 'backend'
+                      ? tr('เทียบการจัดตารางแบบพื้นฐาน vs AI (CP-SAT)', 'Basic Greedy vs AI Engine (CP-SAT)')
+                      : tr('เทียบการจัดตารางแบบพื้นฐาน vs AI (ชุดข้อมูลและ Seed เดียวกัน)', 'Basic Greedy vs AI Solver (Same Data & Seed)')
+                  }}
+                </h2>
+              </div>
             </div>
+            <button
+              v-if="auth.isBackendSession"
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+              :disabled="runningBenchmark"
+              @click="handleRunBackendBenchmark"
+            >
+              <Loader2 v-if="runningBenchmark" class="size-3.5 animate-spin" />
+              <GitCompareArrows v-else class="size-3.5 text-primary-700" />
+              <span>{{ runningBenchmark ? tr('กำลังเปรียบเทียบ...', 'Comparing...') : tr('เปรียบเทียบประสิทธิภาพ', 'Run Comparison') }}</span>
+            </button>
           </div>
 
-          <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+          <div v-if="baseline" class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
             <table class="w-full border-collapse text-left text-xs font-table">
               <thead class="bg-slate-50 text-slate-600">
                 <tr>
                   <th class="border-b border-slate-200 px-3 py-2.5">{{ tr('ตัวชี้วัด', 'Metric') }}</th>
                   <th class="border-b border-slate-200 px-3 py-2.5 text-center">{{ tr('Baseline Greedy', 'Baseline Greedy') }}</th>
                   <th class="border-b border-slate-200 bg-emerald-50 px-3 py-2.5 text-center text-emerald-900">
-                    {{ tr('AI CSP+MRV+Repair', 'AI CSP+MRV+Repair') }}
+                    {{ baseline.source === 'backend' ? 'OR-Tools CP-SAT' : 'AI CSP+MRV+Repair' }}
                   </th>
                 </tr>
               </thead>
@@ -601,7 +687,7 @@ async function handleDeleteSaved(snap) {
                     {{ baseline.scheduled }} / {{ baseline.totalRequired }}
                   </td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
-                    {{ activeAudit.totalScheduled }} / {{ activeAudit.totalRequired }}
+                    {{ baseline.aiScheduled ?? activeAudit.totalScheduled }} / {{ baseline.totalRequired }}
                   </td>
                 </tr>
                 <tr>
@@ -610,51 +696,47 @@ async function handleDeleteSaved(snap) {
                     {{ baseline.unscheduled }}
                   </td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
-                    {{ Math.max(0, activeAudit.totalRequired - activeAudit.totalScheduled) }}
+                    {{ Math.max(0, baseline.totalRequired - (baseline.aiScheduled ?? activeAudit.totalScheduled)) }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('จำนวนข้อขัดแย้ง (H1–H10 + A–E)', 'Constraint Violations') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums text-amber-700">{{ baseline.violations }}</td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
-                    {{ activeAudit.totalViolations }}
-                  </td>
-                </tr>
-                <tr>
-                  <td class="px-3 py-2 font-semibold">{{ tr('อัตราการใช้ห้องเรียน', 'Room Utilization') }}</td>
-                  <td class="px-3 py-2 text-center tabular-nums">{{ baseline.roomUtilizationPct }}%</td>
-                  <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-900">
-                    {{ activeAudit.kpi.roomUtilizationPct }}%
+                    {{ baseline.aiViolations ?? activeAudit.totalViolations }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('เวลาคำนวณ', 'Runtime') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums">{{ baseline.durationMs }} ms</td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums">
-                    {{ ws.scheduleResult.durationMs }} ms
+                    {{ baseline.aiDurationMs ?? ws.scheduleResult.durationMs }} ms
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p class="mt-2.5 text-xs text-slate-600">
+          <p v-if="baseline" class="mt-2.5 text-xs text-slate-600">
             {{
               tr(
-                `ผลลัพธ์ชี้ชัดว่าวิธี AI จัดคาบเพิ่มจาก Baseline ได้ +${Math.max(0, activeAudit.totalScheduled - baseline.scheduled)} คาบ โดยป้องกันปัญหากลุ่มเล็กแย่งห้องใหญ่ด้วย MRV + Best-Fit Room + Ejection Repair`,
-                `AI solver schedules +${Math.max(0, activeAudit.totalScheduled - baseline.scheduled)} more periods than Baseline by resolving large-room bottlenecks via MRV + Best-Fit Room + Ejection Repair.`,
+                `วิธี AI จัดคาบเพิ่มจาก Baseline ได้ +${Math.max(0, (baseline.aiScheduled ?? activeAudit.totalScheduled) - baseline.scheduled)} คาบ และลดข้อขัดแย้งลง ${Math.max(0, baseline.violations - (baseline.aiViolations ?? activeAudit.totalViolations))} รายการ`,
+                `AI solver scheduled +${Math.max(0, (baseline.aiScheduled ?? activeAudit.totalScheduled) - baseline.scheduled)} more periods and reduced violations by ${Math.max(0, baseline.violations - (baseline.aiViolations ?? activeAudit.totalViolations))}.`,
               )
             }}
           </p>
+          <p v-else class="mt-4 rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
+            {{ tr('กดปุ่ม "เปรียบเทียบประสิทธิภาพ" ด้านบนเพื่อเทียบผลลัพธ์ระหว่างการจัดแบบพื้นฐานกับระบบ AI บนชุดข้อมูลเดียวกัน', 'Click "Run Comparison" above to compare basic scheduling vs the AI engine on the exact same dataset & seed.') }}
+          </p>
         </div>
 
-        <!-- 4-Agent Pipeline Trace -->
+        <!-- Processing Steps Summary -->
         <div v-if="ws.scheduleResult.agentTrace?.length" class="card">
           <div class="flex items-center gap-2.5">
             <div class="icon-tile"><Bot class="size-5" /></div>
             <div>
-              <p class="section-label">{{ tr('บันทึกการทำงานแบบ AGENTIC PIPELINE', 'AGENTIC EXECUTION TRACE') }}</p>
+              <p class="section-label">{{ tr('ขั้นตอนการทำงานของระบบจัดตาราง', 'SCHEDULER EXECUTION LOG') }}</p>
               <h2 class="mt-0.5 text-base font-bold">
-                {{ tr('บทบาทการทำงานจริง 4 ขั้นตอน (อธิบายได้และทำซ้ำได้)', '4-Agent Transparent Pipeline Log') }}
+                {{ tr('สรุปลำดับขั้นตอนการประมวลผล', 'Step-by-Step Processing Summary') }}
               </h2>
             </div>
           </div>
@@ -666,10 +748,16 @@ async function handleDeleteSaved(snap) {
               class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
             >
               <div class="flex items-center justify-between gap-2">
-                <p class="font-bold text-primary-900">{{ tr(step.roleTh, step.roleEn) }}</p>
-                <span class="font-mono text-[11px] text-slate-500">{{ step.durationMs }} ms</span>
+                <p class="font-bold text-primary-900">
+                  {{ step.roleTh ? tr(step.roleTh, step.roleEn) : `${idx + 1}. ${step.agent}` }}
+                </p>
+                <span class="font-mono text-[11px] text-slate-500">
+                  {{ step.durationMs !== undefined ? `${step.durationMs} ms` : step.status || '' }}
+                </span>
               </div>
-              <p class="mt-1 text-slate-600">{{ tr(step.summaryTh, step.summaryEn) }}</p>
+              <p class="mt-1 text-slate-600">
+                {{ step.summaryTh ? tr(step.summaryTh, step.summaryEn) : step.summary }}
+              </p>
             </li>
           </ol>
         </div>
@@ -679,9 +767,9 @@ async function handleDeleteSaved(snap) {
       <section v-if="activeAudit" class="card mt-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p class="section-label">{{ tr('หลักฐานตรวจสอบผลลัพธ์อิสระ (POST-SCHEDULE AUDIT)', 'INDEPENDENT CONSTRAINT AUDIT REPORT') }}</p>
+            <p class="section-label">{{ tr('ผลการตรวจสอบความถูกต้องของตารางเรียน', 'TIMETABLE VERIFICATION REPORT') }}</p>
             <h2 class="mt-0.5 text-lg font-bold">
-              {{ tr('ตรวจสอบผลลัพธ์จริงแยกทีละเงื่อนไข (H1–H10 และ A–E)', 'Per-Constraint Verification Breakdown (H1–H10 & A–E)') }}
+              {{ tr('ตรวจสอบเงื่อนไขครบทุกข้อ (H1–H10 และ A–E)', 'Rule-by-Rule Verification (H1–H10 & A–E)') }}
             </h2>
           </div>
           <span

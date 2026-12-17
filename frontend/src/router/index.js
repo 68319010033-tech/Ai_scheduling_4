@@ -28,6 +28,7 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'dashboard', component: DashboardView },
     { path: '/login', name: 'login', component: LoginView },
+    { path: '/reset-password', name: 'reset-password', component: LoginView },
     { path: '/guide', name: 'guide', component: () => import('../views/GuideView.vue') },
     { path: '/upload', name: 'upload', component: () => import('../views/UploadView.vue') },
     { path: '/validate', name: 'validate', component: () => import('../views/ValidateView.vue') },
@@ -45,6 +46,7 @@ router.beforeEach(async (to) => {
   } catch {
     /* handled in store */
   }
+  if (to.name === 'reset-password') return true
   if (to.name === 'login') return auth.user ? '/' : true
   if (!auth.user) return { name: 'login', query: { next: to.fullPath } }
 })

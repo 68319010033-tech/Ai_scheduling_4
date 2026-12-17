@@ -110,8 +110,26 @@ function secondaryFilterLabel() {
   return tr('ครูที่ปรึกษาทั้งหมด', 'All Advisors')
 }
 
-function handleMoveEntry({ entryId, day, period, roomId, timeslotId }) {
-  ws.moveScheduleEntry(entryId, day, period, roomId, timeslotId)
+async function handleMoveEntry({ entryId, day, period, roomId, timeslotId }) {
+  try {
+    await ws.moveScheduleEntry(entryId, day, period, roomId, timeslotId)
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('ไม่สามารถย้ายคาบเรียนได้ (อาจเกิดข้อขัดแย้งหรือข้อมูลถูกแก้ไขจากหน้าอื่น)', 'Could not move class slot (conflict or outdated schedule version).'),
+      { title: tr('ย้ายคาบไม่สำเร็จ', 'Move Failed'), tone: 'error' },
+    )
+  }
+}
+
+async function handleUndoMove() {
+  try {
+    await ws.undoScheduleMove()
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('ไม่สามารถย้อนการย้ายคาบได้', 'Could not undo schedule edit.'),
+      { title: tr('ย้อนกลับไม่สำเร็จ', 'Undo Failed'), tone: 'error' },
+    )
+  }
 }
 
 function handleInspectLesson(payload) {
@@ -167,11 +185,11 @@ async function handleExportPng() {
         v-if="ws.hasSchedule"
         type="button"
         class="btn-ghost"
-        :disabled="ws.scheduleUndoStack.length === 0"
-        @click="ws.undoScheduleMove()"
+        :disabled="ws.undoMoveCount === 0"
+        @click="handleUndoMove"
       >
         <Undo2 class="size-4" />
-        <span>{{ tr(`ย้อนย้าย (${ws.scheduleUndoStack.length})`, `Undo Move (${ws.scheduleUndoStack.length})`) }}</span>
+        <span>{{ tr(`ย้อนย้าย (${ws.undoMoveCount})`, `Undo Move (${ws.undoMoveCount})`) }}</span>
       </button>
 
       <button
@@ -522,14 +540,14 @@ async function handleExportPng() {
       <div class="action-bar">
         <div>
           <p class="text-sm font-bold text-slate-800">
-            {{ tr('พร้อมส่งออกไฟล์ส่งคะแนน output.csv และเอกสารทางการ', 'Ready to export official output.csv and formatted documents') }}
+            {{ tr('พร้อมส่งออกตารางเรียนเป็นไฟล์เอกสารและข้อมูล CSV', 'Ready to export timetable documents and CSV data') }}
           </p>
           <p class="text-xs text-slate-600">
-            {{ tr('รองรับ output.csv (5 คอลัมน์เป๊ะ), Excel (.xlsx), Word (.docx), PDF โหลดตรง และ Cleaned ZIP', 'Supports exact 5-column output.csv, Excel, Word, direct PDF, and Cleaned ZIP.') }}
+            {{ tr('รองรับไฟล์ CSV มาตรฐาน, Excel (.xlsx), Word (.docx), PDF พร้อมพิมพ์ และชุดข้อมูลที่ทำความสะอาดแล้ว', 'Supports standard CSV, Excel, Word, direct PDF, and Cleaned Data ZIP.') }}
           </p>
         </div>
         <button type="button" class="btn" @click="router.push('/export')">
-          <span>{{ tr('ถัดไป: ส่งออก output.csv และเอกสาร', 'Next: Export output.csv & Docs') }}</span>
+          <span>{{ tr('ถัดไป: ส่งออกเอกสาร', 'Next: Export Documents') }}</span>
           <ArrowRight class="size-4" />
         </button>
       </div>
