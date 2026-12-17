@@ -5,8 +5,10 @@ import {
   ArrowRight,
   CheckCircle2,
   ChevronDown,
+  Circle,
   Cloud,
   Eye,
+  HardDrive,
   Loader2,
   Sparkles,
   Trash2,
@@ -14,7 +16,6 @@ import {
 } from 'lucide-vue-next'
 import CsvFileUploader from '../components/CsvFileUploader.vue'
 import SampleFilesModal from '../components/SampleFilesModal.vue'
-import WorkflowHeader from '../components/WorkflowHeader.vue'
 import WorkspaceBackup from '../components/WorkspaceBackup.vue'
 import { detectDatasetType, mapRowsToSchema, parseCsvText } from '../lib/csv'
 import { tr } from '../lib/preferences'
@@ -29,6 +30,7 @@ const ws = useWorkspaceStore()
 const loadingBackendSample = ref(false)
 const sampleMenuOpen = ref(false)
 const sampleMenuRef = ref(null)
+const showBackup = ref(false)
 
 const singleFileInput = ref(null)
 const pendingSingleKey = ref(null)
@@ -38,6 +40,9 @@ const sampleModal = ref(null)
 const modalRef = ref(null)
 
 const summary = computed(() => ws.validationReport.summary)
+const progressPct = computed(() =>
+  Math.round((ws.loadedDatasetCount / DATASET_ORDER.length) * 100),
+)
 
 async function importFiles(fileList, onProgress = null, forcedKey = null) {
   const files = Array.from(fileList || [])
@@ -85,7 +90,7 @@ async function importFiles(fileList, onProgress = null, forcedKey = null) {
     onProgress?.(((idx + 1) / files.length) * 90)
   }
 
-  uploadFeedback.value = results
+  uploadFeedback.value = results.filter((r) => !r.ok)
   return { okCount, failCount }
 }
 
@@ -129,31 +134,15 @@ async function handleClearAll() {
 function handleLoadSample({ size, withFormattingDefects = false }) {
   sampleMenuOpen.value = false
   ws.loadSampleData(size, { withFormattingDefects })
-  const sizeLabelTh = size === 'small' ? 'เล็ก' : size === 'medium' ? 'กลาง' : 'ใหญ่'
-  uploadFeedback.value = [
-    {
-      ok: true,
-      message: withFormattingDefects
-        ? tr(`โหลดชุดตัวอย่างทดสอบล้างข้อมูล (${sizeLabelTh}) ครบ 7 ไฟล์แล้ว`, `Loaded ${size} cleaning demo dataset (7 files).`)
-        : tr(`โหลดชุดข้อมูลตัวอย่างขนาด${sizeLabelTh} ครบ 7 ไฟล์แล้ว`, `Loaded ${size} sample dataset (7 files).`),
-    },
-  ]
+  uploadFeedback.value = []
 }
 
 async function handleLoadBackendSample(sampleId = 'data_a') {
   sampleMenuOpen.value = false
   loadingBackendSample.value = true
   try {
-    const bundle = await ws.loadSampleFromBackend(sampleId, { autoCleanse: false })
-    uploadFeedback.value = [
-      {
-        ok: true,
-        message: tr(
-          `โหลดชุดข้อมูลตัวอย่าง "${bundle?.sample?.name || sampleId}" สำเร็จ (ครบทั้ง 7 ไฟล์)`,
-          `Loaded sample "${bundle?.sample?.name || sampleId}" (all 7 CSVs).`,
-        ),
-      },
-    ]
+    await ws.loadSampleFromBackend(sampleId, { autoCleanse: false })
+    uploadFeedback.value = []
   } catch (err) {
     await modalRef.value?.notify(
       err?.message || tr('ไม่สามารถดึงชุดข้อมูลตัวอย่างได้ในขณะนี้', 'Could not load sample dataset right now.'),
@@ -188,269 +177,253 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workspace">
-    <WorkflowHeader
-      :title="tr('นำเข้าข้อมูล 7 ไฟล์ CSV', 'Upload 7 CSV Datasets')"
-      :description="
-        tr(
-          'ลากวางหรือเลือกไฟล์ข้อมูล CSV ทั้ง 7 ตารางพร้อมกัน ระบบจะตรวจหัวตารางและบันทึกเข้าสู่ระบบทันที เพื่อให้คุณไปขั้นตอนตรวจสอบข้อมูลต่อได้อย่างรวดเร็ว',
-          'Drop or select all 7 CSV files at once. Auto-detects headers and imports immediately so you can proceed directly to Validate.',
-        )
-      "
-    >
-      <div ref="sampleMenuRef" class="relative">
-        <button
-          type="button"
-          class="btn"
-          :disabled="loadingBackendSample"
-          :aria-expanded="sampleMenuOpen"
-          aria-haspopup="menu"
-          @click="sampleMenuOpen = !sampleMenuOpen"
-        >
-          <Loader2 v-if="loadingBackendSample" class="size-4 animate-spin" />
-          <Sparkles v-else class="size-4" />
-          <span>{{ tr('ชุดข้อมูลตัวอย่าง', 'Sample Datasets') }}</span>
-          <ChevronDown
-            class="size-4 transition-transform duration-200"
-            :class="sampleMenuOpen ? 'rotate-180' : ''"
-          />
-        </button>
+  <div class="upload-stage flex min-h-[calc(100dvh-6rem)] flex-col items-center justify-center py-4">
+    <!-- Centered Main Uploader Card -->
+    <section class="upload-main-card w-full max-w-2xl rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xl sm:p-9 animate-fade-in">
+      <!-- Centered Title + Sample Dropdown -->
+      <div class="text-center">
+        <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">
+          {{ tr('นำเข้าไฟล์ข้อมูลตารางเรียน', 'Upload CSV Files') }}
+        </h1>
+        <p class="mt-1.5 text-xs text-slate-500 sm:text-sm">
+          {{
+            tr(
+              'อัปโหลดไฟล์ CSV ทั้ง 7 ตาราง หรือเลือกโหลดชุดข้อมูลตัวอย่างเพื่อเริ่มต้นใช้งานทันที',
+              'Upload all 7 CSV datasets or pick a ready-made sample dataset to get started right away.',
+            )
+          }}
+        </p>
 
-        <div
-          v-if="sampleMenuOpen"
-          role="menu"
-          class="sample-dropdown-menu absolute left-0 z-30 mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl sm:left-auto sm:right-0"
-        >
-          <p class="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            {{ tr('เลือกขนาดชุดข้อมูลตัวอย่าง', 'Choose Sample Size') }}
-          </p>
-
-          <button
-            type="button"
-            role="menuitem"
-            class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
-            @click="handleLoadSample({ size: 'small' })"
-          >
-            <div>
-              <p class="text-sm font-bold text-slate-800">{{ tr('ชุดเล็ก', 'Small Sample') }}</p>
-              <p class="text-[11px] text-slate-500">{{ tr('3 กลุ่ม • 8 ครู • 4 ห้อง • 10 วิชา', '3 groups • 8 teachers • 4 rooms') }}</p>
-            </div>
-            <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">S</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
-            @click="handleLoadSample({ size: 'medium' })"
-          >
-            <div>
-              <p class="text-sm font-bold text-slate-800">{{ tr('ชุดกลาง', 'Medium Sample') }}</p>
-              <p class="text-[11px] text-slate-500">{{ tr('6 กลุ่ม • 16 ครู • 8 ห้อง • 16 วิชา', '6 groups • 16 teachers • 8 rooms') }}</p>
-            </div>
-            <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">M</span>
-          </button>
-
-          <button
-            type="button"
-            role="menuitem"
-            class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
-            @click="handleLoadSample({ size: 'large' })"
-          >
-            <div>
-              <p class="text-sm font-bold text-slate-800">{{ tr('ชุดใหญ่', 'Large Sample') }}</p>
-              <p class="text-[11px] text-slate-500">{{ tr('12 กลุ่ม • 28 ครู • 14 ห้อง • 24 วิชา', '12 groups • 28 teachers • 14 rooms') }}</p>
-            </div>
-            <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">L</span>
-          </button>
-
-          <template v-if="auth.backendOnline">
-            <div class="my-1.5 border-t border-slate-100" />
+        <!-- Sample Dataset Dropdown Pill -->
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <div ref="sampleMenuRef" class="relative">
             <button
               type="button"
-              role="menuitem"
-              class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
-              @click="handleLoadBackendSample('data_a')"
+              class="sample-trigger-btn inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-4 py-1.5 text-xs font-bold text-primary-800 shadow-2xs transition-all hover:border-primary-600 hover:bg-emerald-100"
+              :disabled="loadingBackendSample"
+              :aria-expanded="sampleMenuOpen"
+              aria-haspopup="menu"
+              @click="sampleMenuOpen = !sampleMenuOpen"
             >
-              <div>
-                <p class="flex items-center gap-1.5 text-sm font-bold text-primary-700">
-                  <Cloud class="size-3.5" />
-                  <span>{{ tr('ชุดข้อมูลตัวอย่างชุดเต็ม', 'Full Realistic Sample') }}</span>
-                </p>
-                <p class="text-[11px] text-slate-500">{{ tr('ข้อมูลจำลองสถานศึกษาแบบครบชุด', 'Complete realistic school dataset') }}</p>
-              </div>
+              <Loader2 v-if="loadingBackendSample" class="size-3.5 animate-spin" />
+              <Sparkles v-else class="size-3.5 text-primary-700" />
+              <span>{{ tr('ชุดข้อมูลตัวอย่าง', 'Sample Datasets') }}</span>
+              <ChevronDown
+                class="size-3.5 transition-transform duration-200"
+                :class="sampleMenuOpen ? 'rotate-180' : ''"
+              />
             </button>
-          </template>
+
+            <div
+              v-if="sampleMenuOpen"
+              role="menu"
+              class="sample-dropdown-menu absolute left-1/2 z-30 mt-2 w-72 -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-1.5 text-left shadow-xl"
+            >
+              <p class="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {{ tr('เลือกขนาดชุดข้อมูลตัวอย่าง', 'Choose Sample Size') }}
+              </p>
+
+              <button
+                type="button"
+                role="menuitem"
+                class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
+                @click="handleLoadSample({ size: 'small' })"
+              >
+                <div>
+                  <p class="text-sm font-bold text-slate-800">{{ tr('ชุดเล็ก', 'Small Sample') }}</p>
+                  <p class="text-[11px] text-slate-500">{{ tr('3 กลุ่ม • 8 ครู • 4 ห้อง • 10 วิชา', '3 groups • 8 teachers • 4 rooms') }}</p>
+                </div>
+                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">S</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
+                @click="handleLoadSample({ size: 'medium' })"
+              >
+                <div>
+                  <p class="text-sm font-bold text-slate-800">{{ tr('ชุดกลาง', 'Medium Sample') }}</p>
+                  <p class="text-[11px] text-slate-500">{{ tr('6 กลุ่ม • 16 ครู • 8 ห้อง • 16 วิชา', '6 groups • 16 teachers • 8 rooms') }}</p>
+                </div>
+                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">M</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
+                @click="handleLoadSample({ size: 'large' })"
+              >
+                <div>
+                  <p class="text-sm font-bold text-slate-800">{{ tr('ชุดใหญ่', 'Large Sample') }}</p>
+                  <p class="text-[11px] text-slate-500">{{ tr('12 กลุ่ม • 28 ครู • 14 ห้อง • 24 วิชา', '12 groups • 28 teachers • 14 rooms') }}</p>
+                </div>
+                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">L</span>
+              </button>
+
+              <template v-if="auth.backendOnline">
+                <div class="my-1.5 border-t border-slate-100" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="sample-dropdown-item flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-emerald-50"
+                  @click="handleLoadBackendSample('data_a')"
+                >
+                  <div>
+                    <p class="flex items-center gap-1.5 text-sm font-bold text-primary-700">
+                      <Cloud class="size-3.5" />
+                      <span>{{ tr('ชุดข้อมูลตัวอย่างชุดเต็ม', 'Full Realistic Sample') }}</span>
+                    </p>
+                    <p class="text-[11px] text-slate-500">{{ tr('ข้อมูลจำลองสถานศึกษาแบบครบชุด', 'Complete realistic school dataset') }}</p>
+                  </div>
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="backup-toggle-btn inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-100"
+            @click="showBackup = !showBackup"
+          >
+            <HardDrive class="size-3.5" />
+            <span>{{ tr('สำรอง / กู้คืน (.json)', 'Backup / Restore') }}</span>
+          </button>
         </div>
       </div>
-    </WorkflowHeader>
 
-    <!-- Interactive Multi-File CSV Uploader -->
-    <CsvFileUploader
-      :has-loaded-data="ws.loadedDatasetCount > 0"
-      :on-import-files="importFiles"
-      @clear-all="handleClearAll"
-    />
-    <input ref="singleFileInput" type="file" accept=".csv,text/csv" class="hidden" @change="handleSinglePick" />
+      <!-- Embedded Dropzone + File Pills + Progress + Upload Button + Toast -->
+      <div class="mt-6">
+        <CsvFileUploader
+          embedded
+          :has-loaded-data="ws.loadedDatasetCount > 0"
+          :on-import-files="importFiles"
+          @clear-all="handleClearAll"
+        />
+      </div>
 
-    <!-- Saved Feedback -->
-    <section v-if="uploadFeedback.length > 0" class="card mt-4">
-      <div class="grid gap-2 sm:grid-cols-2">
+      <input ref="singleFileInput" type="file" accept=".csv,text/csv" class="hidden" @change="handleSinglePick" />
+
+      <!-- Error Feedback Only (Success uses Floating Toast) -->
+      <div v-if="uploadFeedback.length > 0" class="mt-4 space-y-1.5">
         <div
           v-for="(item, idx) in uploadFeedback"
           :key="idx"
-          class="rounded-xl border px-3 py-2 text-xs font-medium"
-          :class="
-            item.ok
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-red-200 bg-red-50 text-red-700'
-          "
+          class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
         >
           {{ item.message }}
         </div>
       </div>
-    </section>
 
-    <!-- Required Periods Pre-Calculation Summary -->
-    <section v-if="ws.loadedDatasetCount > 0" class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div class="metric upload-metric-card">
-        <p class="text-xs font-semibold text-slate-500">{{ tr('คาบเรียนที่ต้องจัดทั้งหมด', 'Total Required Periods') }}</p>
-        <p class="metric-value text-primary-700">{{ summary.totalRequiredPeriods }}</p>
-        <p class="mt-1 text-xs text-slate-500">
-          {{ tr(`ทฤษฎี ${summary.totalTheoryPeriods} • ปฏิบัติ ${summary.totalPracticePeriods}`, `Theory ${summary.totalTheoryPeriods} • Practice ${summary.totalPracticePeriods}`) }}
-        </p>
-      </div>
-      <div class="metric upload-metric-card">
-        <p class="text-xs font-semibold text-slate-500">{{ tr('ศักยภาพครูรวม (×26 คาบ)', 'Total Teacher Capacity') }}</p>
-        <p class="metric-value text-primary-900">{{ summary.totalTeacherCapacity }}</p>
-        <p class="mt-1 text-xs text-slate-500">
-          {{ tr(`ครู ${summary.counts.teacher} คน (Leader ${summary.counts.leaders})`, `${summary.counts.teacher} teachers (${summary.counts.leaders} Leaders)`) }}
-        </p>
-      </div>
-      <div class="metric upload-metric-card">
-        <p class="text-xs font-semibold text-slate-500">{{ tr('สล็อตห้องว่างรวม', 'Total Room-Slot Capacity') }}</p>
-        <p class="metric-value text-primary-900">{{ summary.totalRoomSlotCapacity }}</p>
-        <p class="mt-1 text-xs text-slate-500">
-          {{ tr(`Theory ${summary.counts.theoryRooms} • Lab ${summary.counts.labRooms} × ${summary.counts.usableSlots} คาบ`, `Theory ${summary.counts.theoryRooms} • Lab ${summary.counts.labRooms} × ${summary.counts.usableSlots} slots`) }}
-        </p>
-      </div>
-      <div class="metric upload-metric-card">
-        <p class="text-xs font-semibold text-slate-500">{{ tr('ขนาดกลุ่มสูงสุด / ห้องใหญ่สุด', 'Max Group / Max Room') }}</p>
-        <p
-          class="metric-value"
-          :class="summary.maxGroupSize <= summary.maxRoomCapacity ? 'text-primary-700' : 'text-red-600'"
-        >
-          {{ summary.maxGroupSize }}/{{ summary.maxRoomCapacity }}
-        </p>
-        <p class="mt-1 text-xs text-slate-500">
-          {{ tr(`กลุ่มเรียน ${summary.counts.student_group} กลุ่ม`, `${summary.counts.student_group} student groups`) }}
-        </p>
-      </div>
-    </section>
-
-    <!-- 7 Dataset Status Cards -->
-    <section class="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-      <article
-        v-for="key in DATASET_ORDER"
-        :key="key"
-        class="card dataset-card flex flex-col justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
-        :class="ws.datasetCounts[key] > 0 ? 'dataset-card-loaded' : 'dataset-card-empty'"
-      >
-        <div>
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <p class="font-mono text-xs font-bold text-primary-700">{{ DATASET_SCHEMAS[key].fileName }}</p>
-              <h3 class="mt-0.5 text-sm font-bold">
-                {{ tr(DATASET_SCHEMAS[key].titleTh, DATASET_SCHEMAS[key].titleEn) }}
-              </h3>
-            </div>
-            <span
-              class="status-chip shrink-0"
-              :class="ws.datasetCounts[key] > 0 ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200/80 text-slate-600'"
-            >
-              <CheckCircle2 v-if="ws.datasetCounts[key] > 0" class="size-3.5" />
-              <span>
-                {{
-                  ws.datasetCounts[key] > 0
-                    ? tr(`${ws.datasetCounts[key]} แถว`, `${ws.datasetCounts[key]} rows`)
-                    : tr('รอนำเข้า', 'Empty')
-                }}
-              </span>
-            </span>
-          </div>
-
-          <p class="mt-2 text-xs text-slate-600">
-            {{ tr(DATASET_SCHEMAS[key].descTh, DATASET_SCHEMAS[key].descEn) }}
-          </p>
-
-          <div class="mt-3 flex flex-wrap gap-1.5">
-            <span
-              v-for="col in DATASET_SCHEMAS[key].columns"
-              :key="col"
-              class="dataset-col-chip rounded-md border border-slate-200/90 bg-white/85 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-700"
-            >
-              {{ col }}
-            </span>
-          </div>
-        </div>
-
-        <div class="dataset-card-footer flex items-center justify-between gap-2 border-t border-emerald-200/60 pt-3.5">
-          <button
-            type="button"
-            class="card-btn-upload inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-all hover:border-primary-600 hover:bg-emerald-50 hover:text-primary-800"
-            @click="triggerSingleUpload(key)"
+      <!-- Compact 7-Table Readiness Checklist inside the card -->
+      <div class="mt-6 border-t border-slate-100 pt-5">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span class="font-bold text-slate-700">
+            {{ tr(`สถานะไฟล์ทั้ง 7 ตาราง (${ws.loadedDatasetCount} / ${DATASET_ORDER.length})`, `7 Required Tables (${ws.loadedDatasetCount} / ${DATASET_ORDER.length})`) }}
+          </span>
+          <span
+            v-if="ws.loadedDatasetCount > 0"
+            class="font-medium text-slate-500"
           >
-            <UploadCloud class="size-3.5" />
-            <span>{{ ws.datasetCounts[key] > 0 ? tr('เปลี่ยนไฟล์', 'Replace') : tr('อัปโหลด', 'Upload') }}</span>
-          </button>
+            {{
+              tr(
+                `${summary.totalRequiredPeriods} คาบ • ${summary.counts.student_group} กลุ่ม • ${summary.counts.teacher} ครู • ${summary.counts.room} ห้อง`,
+                `${summary.totalRequiredPeriods} periods • ${summary.counts.student_group} groups • ${summary.counts.teacher} teachers • ${summary.counts.room} rooms`,
+              )
+            }}
+          </span>
+        </div>
 
-          <div class="flex items-center gap-2">
+        <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div
+            class="h-full rounded-full bg-primary-600 transition-all duration-300"
+            :style="{ width: `${progressPct}%` }"
+          />
+        </div>
+
+        <div class="mt-3.5 grid gap-2 sm:grid-cols-2">
+          <div
+            v-for="key in DATASET_ORDER"
+            :key="key"
+            class="compact-file-item flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors"
+            :class="
+              ws.datasetCounts[key] > 0
+                ? 'compact-file-loaded border-emerald-200 bg-emerald-50/65'
+                : 'compact-file-empty border-slate-200 bg-slate-50/70'
+            "
+          >
             <button
               type="button"
-              class="card-btn-sample inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-100/80 px-3 py-1.5 text-xs font-bold text-emerald-900 shadow-2xs transition-all hover:border-primary-700 hover:bg-primary-700 hover:text-white"
-              @click="sampleModal?.open(key)"
+              class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+              :title="tr('คลิกเพื่ออัปโหลดหรือเปลี่ยนไฟล์นี้', 'Click to upload or replace this file')"
+              @click="triggerSingleUpload(key)"
             >
-              <Eye class="size-3.5" />
-              <span>{{ tr('ตัวอย่าง', 'Sample') }}</span>
+              <CheckCircle2 v-if="ws.datasetCounts[key] > 0" class="size-4 shrink-0 text-primary-700" />
+              <Circle v-else class="size-4 shrink-0 text-slate-300" />
+              <div class="min-w-0">
+                <p class="truncate font-mono text-xs font-bold text-slate-800">
+                  {{ DATASET_SCHEMAS[key].fileName }}
+                </p>
+                <p class="truncate text-[11px] text-slate-500">
+                  {{ tr(DATASET_SCHEMAS[key].titleTh, DATASET_SCHEMAS[key].titleEn) }}
+                  <span v-if="ws.datasetCounts[key] > 0" class="font-semibold text-primary-700">
+                    • {{ tr(`${ws.datasetCounts[key]} แถว`, `${ws.datasetCounts[key]} rows`) }}
+                  </span>
+                </p>
+              </div>
             </button>
-            <button
-              v-if="ws.datasetCounts[key] > 0"
-              type="button"
-              class="card-btn-delete inline-flex size-9 cursor-pointer items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 shadow-2xs transition-all hover:border-rose-600 hover:bg-rose-600 hover:text-white"
-              :aria-label="tr('ล้างตารางนี้', 'Clear table')"
-              :title="tr('ล้างข้อมูลตารางนี้', 'Clear table')"
-              @click="handleClearTable(key)"
-            >
-              <Trash2 class="size-4" />
-            </button>
+
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                class="compact-action-btn inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-primary-600 hover:bg-emerald-50 hover:text-primary-700"
+                :aria-label="tr(`อัปโหลด ${DATASET_SCHEMAS[key].fileName}`, `Upload ${DATASET_SCHEMAS[key].fileName}`)"
+                :title="ws.datasetCounts[key] > 0 ? tr('เปลี่ยนไฟล์', 'Replace') : tr('อัปโหลด', 'Upload')"
+                @click="triggerSingleUpload(key)"
+              >
+                <UploadCloud class="size-3.5" />
+              </button>
+              <button
+                type="button"
+                class="compact-sample-btn inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 transition-colors hover:border-primary-700 hover:bg-primary-700 hover:text-white"
+                :aria-label="tr(`ดูตัวอย่าง ${DATASET_SCHEMAS[key].fileName}`, `Preview ${DATASET_SCHEMAS[key].fileName}`)"
+                :title="tr('ดูตัวอย่างโครงสร้างไฟล์', 'Preview schema & sample')"
+                @click="sampleModal?.open(key)"
+              >
+                <Eye class="size-3.5" />
+              </button>
+              <button
+                v-if="ws.datasetCounts[key] > 0"
+                type="button"
+                class="compact-delete-btn inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 transition-colors hover:border-rose-600 hover:bg-rose-600 hover:text-white"
+                :aria-label="tr(`ล้าง ${DATASET_SCHEMAS[key].fileName}`, `Clear ${DATASET_SCHEMAS[key].fileName}`)"
+                :title="tr('ล้างข้อมูลตารางนี้', 'Clear table')"
+                @click="handleClearTable(key)"
+              >
+                <Trash2 class="size-3.5" />
+              </button>
+            </div>
           </div>
         </div>
-      </article>
+      </div>
+
+      <!-- Next Step CTA -->
+      <div v-if="ws.loadedDatasetCount > 0" class="mt-6 border-t border-slate-100 pt-5">
+        <button
+          type="button"
+          class="btn min-h-11 w-full rounded-xl text-sm shadow-sm"
+          @click="router.push('/validate')"
+        >
+          <span>{{ tr('ถัดไป: ตรวจสอบคุณภาพข้อมูล', 'Next: Validate & Clean Data') }}</span>
+          <ArrowRight class="size-4" />
+        </button>
+      </div>
     </section>
 
-    <!-- Workspace Backup / Restore -->
-    <div class="mt-5">
+    <!-- Collapsible Workspace Backup Panel -->
+    <div v-if="showBackup" class="mt-4 w-full max-w-2xl animate-fade-in">
       <WorkspaceBackup />
-    </div>
-
-    <!-- Action Bar -->
-    <div class="action-bar">
-      <div>
-        <p class="text-sm font-bold text-slate-800">
-          {{ tr(`นำเข้าแล้ว ${ws.loadedDatasetCount} / ${DATASET_ORDER.length} ไฟล์`, `Loaded ${ws.loadedDatasetCount} / ${DATASET_ORDER.length} files`) }}
-        </p>
-        <p class="text-xs text-slate-600">
-          {{
-            ws.isAllDatasetsLoaded
-              ? tr('ครบทั้ง 7 ไฟล์แล้ว พร้อมเข้าสู่ขั้นตอนตรวจสอบและทำความสะอาดข้อมูล', 'All 7 CSV files loaded. Ready to validate & clean.')
-              : tr('กรุณานำเข้าให้ครบทั้ง 7 ไฟล์ หรือเลือกชุดตัวอย่าง เล็ก–กลาง–ใหญ่', 'Please upload all 7 CSV files or load a Small/Medium/Large sample.')
-          }}
-        </p>
-      </div>
-      <button type="button" class="btn" :disabled="ws.loadedDatasetCount === 0" @click="router.push('/validate')">
-        <span>{{ tr('ถัดไป: ตรวจสอบคุณภาพข้อมูล', 'Next: Validate & Cleanse') }}</span>
-        <ArrowRight class="size-4" />
-      </button>
     </div>
 
     <SampleFilesModal ref="sampleModal" @load-sample="handleLoadSample" />
@@ -459,44 +432,51 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.workspace .upload-metric-card {
-  background: linear-gradient(180deg, #ffffff 0%, #eaf7f1 100%);
-  border-color: #bfe3d3;
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.workspace .dataset-card-loaded {
-  background: linear-gradient(180deg, #f2fcf7 0%, #dff5ea 100%);
-  border-color: #86dcb9;
+.animate-fade-in {
+  animation: fade-in 0.35s ease;
 }
 
-.workspace .dataset-card-empty {
-  background: linear-gradient(180deg, #ffffff 0%, #ebf2ef 100%);
-  border-color: #cbd5e1;
+.upload-main-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f6fcf9 100%);
+  box-shadow: 0 18px 45px -18px rgba(6, 78, 59, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.06);
 }
 
-:global(:root[data-theme="dark"]) .workspace .upload-metric-card {
-  background: linear-gradient(180deg, #14221f 0%, #182c26 100%);
-  border-color: #2c4a41;
+:global(:root[data-theme="dark"]) .upload-main-card {
+  background: linear-gradient(180deg, #13211e 0%, #101b18 100%);
+  border-color: #29423b;
+  box-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.55);
 }
 
-:global(:root[data-theme="dark"]) .workspace .dataset-card-loaded {
-  background: linear-gradient(180deg, #142621 0%, #173028 100%);
-  border-color: rgba(52, 211, 153, 0.45);
+:global(:root[data-theme="dark"]) .sample-trigger-btn {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
 }
 
-:global(:root[data-theme="dark"]) .workspace .dataset-card-empty {
-  background: linear-gradient(180deg, #14201d 0%, #192824 100%);
-  border-color: #2d433d;
+:global(:root[data-theme="dark"]) .sample-trigger-btn:hover {
+  background-color: rgba(16, 185, 129, 0.24);
+  border-color: #34d399;
 }
 
-:global(:root[data-theme="dark"]) .dataset-col-chip {
-  background-color: #101d1a;
-  border-color: #2b423b;
+:global(:root[data-theme="dark"]) .backup-toggle-btn {
+  background-color: #182824;
+  border-color: #2e453f;
   color: #cbd5e1;
 }
 
-:global(:root[data-theme="dark"]) .dataset-card-footer {
-  border-color: rgba(52, 211, 153, 0.22);
+:global(:root[data-theme="dark"]) .backup-toggle-btn:hover {
+  background-color: #213631;
 }
 
 :global(:root[data-theme="dark"]) .sample-dropdown-menu {
@@ -508,37 +488,47 @@ onBeforeUnmount(() => {
   background-color: rgba(16, 185, 129, 0.16);
 }
 
-:global(:root[data-theme="dark"]) .card-btn-upload {
-  background-color: #182925;
-  border-color: #334f47;
-  color: #e2e8f0;
+:global(:root[data-theme="dark"]) .compact-file-loaded {
+  background-color: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.35);
 }
 
-:global(:root[data-theme="dark"]) .card-btn-upload:hover {
+:global(:root[data-theme="dark"]) .compact-file-empty {
+  background-color: #152320;
+  border-color: #2a403a;
+}
+
+:global(:root[data-theme="dark"]) .compact-action-btn {
+  background-color: #182925;
+  border-color: #334f47;
+  color: #cbd5e1;
+}
+
+:global(:root[data-theme="dark"]) .compact-action-btn:hover {
   background-color: #213832;
   border-color: #34d399;
   color: #ffffff;
 }
 
-:global(:root[data-theme="dark"]) .card-btn-sample {
-  background-color: rgba(16, 185, 129, 0.18);
-  border-color: rgba(52, 211, 153, 0.45);
+:global(:root[data-theme="dark"]) .compact-sample-btn {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.4);
   color: #6ee7b7;
 }
 
-:global(:root[data-theme="dark"]) .card-btn-sample:hover {
+:global(:root[data-theme="dark"]) .compact-sample-btn:hover {
   background-color: #059669;
   border-color: #10b981;
   color: #ffffff;
 }
 
-:global(:root[data-theme="dark"]) .card-btn-delete {
+:global(:root[data-theme="dark"]) .compact-delete-btn {
   background-color: rgba(244, 63, 94, 0.16);
   border-color: rgba(251, 113, 133, 0.4);
   color: #fda4af;
 }
 
-:global(:root[data-theme="dark"]) .card-btn-delete:hover {
+:global(:root[data-theme="dark"]) .compact-delete-btn:hover {
   background-color: #e11d48;
   border-color: #f43f5e;
   color: #ffffff;

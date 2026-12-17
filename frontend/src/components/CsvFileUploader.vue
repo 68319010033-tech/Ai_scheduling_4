@@ -17,6 +17,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  embedded: {
+    type: Boolean,
+    default: false,
+  },
   onImportFiles: {
     type: Function,
     required: true,
@@ -171,8 +175,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="uploader-shell card animate-fade-in">
-    <div class="mx-auto w-full max-w-2xl">
+  <div :class="embedded ? 'w-full' : 'uploader-shell card animate-fade-in'">
+    <div :class="embedded ? 'w-full' : 'mx-auto w-full max-w-2xl'">
       <input
         ref="fileInputRef"
         type="file"
@@ -187,11 +191,11 @@ onBeforeUnmount(() => {
       <div
         role="button"
         tabindex="0"
-        class="uploader-dropzone group flex min-h-[164px] w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-7 text-center transition-all duration-200"
+        class="uploader-dropzone group flex min-h-[148px] w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-6 text-center transition-all duration-200"
         :class="
           isDragging
             ? 'uploader-dropzone-active border-primary-600 bg-emerald-50/90 scale-[1.005]'
-            : 'border-emerald-300/90 bg-slate-50/75 hover:border-primary-600 hover:bg-emerald-50/45'
+            : 'border-emerald-300/90 bg-slate-50/80 hover:border-primary-600 hover:bg-emerald-50/45'
         "
         @click="openFilePicker"
         @keydown.enter.prevent="openFilePicker"
@@ -201,24 +205,24 @@ onBeforeUnmount(() => {
         @drop.prevent="handleDrop"
       >
         <div
-          class="uploader-icon-badge mb-3 inline-flex size-14 items-center justify-center rounded-2xl bg-emerald-100/90 text-primary-700 shadow-xs transition-transform duration-200 group-hover:-translate-y-1"
+          class="uploader-icon-badge mb-2.5 inline-flex size-13 items-center justify-center rounded-2xl bg-emerald-100/90 text-primary-700 shadow-xs transition-transform duration-200 group-hover:-translate-y-1"
           :class="isDragging ? 'animate-bounce' : ''"
         >
-          <FolderUp class="size-7" />
+          <FolderUp class="size-6" />
         </div>
 
-        <p class="text-base font-bold text-slate-800">
+        <p class="text-sm font-bold text-slate-800 sm:text-base">
           {{ tr('ลากวางไฟล์ CSV ที่นี่ หรือ ', 'Drag & drop CSV files here, or ') }}
           <span class="text-primary-700 underline decoration-2 underline-offset-2">
-            {{ tr('เลือกจากเครื่อง', 'browse') }}
+            {{ tr('เลือกไฟล์', 'browse') }}
           </span>
         </p>
 
-        <p class="mt-1.5 max-w-xl text-xs text-slate-500">
+        <p class="mt-1 max-w-md text-xs text-slate-500">
           {{
             tr(
-              'รองรับไฟล์ teacher, room, student_group, teach, timeslot, register และ subject (.csv เลือกพร้อมกันได้สูงสุด 7 ไฟล์)',
-              'Supports teacher, room, student_group, teach, timeslot, register & subject (.csv, select up to 7 files at once)',
+              'รองรับไฟล์ .csv ทั้ง 7 ตาราง (เลือกพร้อมกันได้สูงสุด 7 ไฟล์)',
+              'Supports all 7 .csv schemas (select up to 7 files at once)',
             )
           }}
         </p>
@@ -354,7 +358,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </Teleport>
-  </section>
+  </div>
 </template>
 
 <style scoped>
