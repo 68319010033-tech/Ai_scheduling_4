@@ -8,7 +8,6 @@ import {
   Circle,
   Cloud,
   Eye,
-  HardDrive,
   Loader2,
   Sparkles,
   Trash2,
@@ -30,7 +29,6 @@ const ws = useWorkspaceStore()
 const loadingBackendSample = ref(false)
 const sampleMenuOpen = ref(false)
 const sampleMenuRef = ref(null)
-const showBackup = ref(false)
 
 const singleFileInput = ref(null)
 const pendingSingleKey = ref(null)
@@ -283,22 +281,21 @@ onBeforeUnmount(() => {
         </div>
 
         <button
+          v-if="ws.loadedDatasetCount > 0"
           type="button"
-          class="backup-toggle-btn inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
-          @click="showBackup = !showBackup"
+          class="header-reset-btn inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-600 transition-all hover:border-rose-600 hover:bg-rose-600 hover:text-white"
+          @click="handleClearAll"
         >
-          <HardDrive class="size-4" />
-          <span>{{ tr('สำรอง / กู้คืน (.json)', 'Backup / Restore') }}</span>
+          <Trash2 class="size-4" />
+          <span>{{ tr('ล้างข้อมูลทั้งหมด', 'Reset All') }}</span>
         </button>
       </div>
     </header>
 
-    <!-- Full-Width Dropzone + File Pills + Progress + Upload Button + Toast -->
+    <!-- Full-Width Instant Dropzone + Progress + Toast -->
     <CsvFileUploader
       embedded
-      :has-loaded-data="ws.loadedDatasetCount > 0"
       :on-import-files="importFiles"
-      @clear-all="handleClearAll"
     />
 
     <input ref="singleFileInput" type="file" accept=".csv,text/csv" class="hidden" @change="handleSinglePick" />
@@ -406,8 +403,8 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- Collapsible Workspace Backup Panel -->
-    <div v-if="showBackup" class="mt-5 animate-fade-in">
+    <!-- Workspace Backup / Restore (Always Visible) -->
+    <div class="mt-6">
       <WorkspaceBackup />
     </div>
 
@@ -463,14 +460,16 @@ onBeforeUnmount(() => {
   border-color: #34d399;
 }
 
-:global(:root[data-theme="dark"]) .backup-toggle-btn {
-  background-color: #182824;
-  border-color: #2e453f;
-  color: #cbd5e1;
+:global(:root[data-theme="dark"]) .header-reset-btn {
+  background-color: rgba(244, 63, 94, 0.16);
+  border-color: rgba(251, 113, 133, 0.4);
+  color: #fda4af;
 }
 
-:global(:root[data-theme="dark"]) .backup-toggle-btn:hover {
-  background-color: #213631;
+:global(:root[data-theme="dark"]) .header-reset-btn:hover {
+  background-color: #e11d48;
+  border-color: #f43f5e;
+  color: #ffffff;
 }
 
 :global(:root[data-theme="dark"]) .sample-dropdown-menu {

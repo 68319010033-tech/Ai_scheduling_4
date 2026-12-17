@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import {
   ArrowRight,
   Download,
+  Eye,
   FileSpreadsheet,
   Server,
   ShieldCheck,
@@ -11,9 +12,10 @@ import {
 } from 'lucide-vue-next'
 import SampleFilesModal from '../components/SampleFilesModal.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
-import { downloadOutputTemplateCsv } from '../lib/csv'
+import { downloadCsvFile, downloadOutputTemplateCsv } from '../lib/csv'
 import { tr } from '../lib/preferences'
 import {
+  createSizedSampleDatasets,
   DATASET_ORDER,
   DATASET_SCHEMAS,
   HARD_CONSTRAINTS_META,
@@ -26,6 +28,13 @@ const ws = useWorkspaceStore()
 
 const sampleModal = ref(null)
 const noticeModal = ref(null)
+
+function downloadSchemaSample(key) {
+  const schema = DATASET_SCHEMAS[key]
+  if (!schema) return
+  const sampleData = createSizedSampleDatasets('small')
+  downloadCsvFile(schema.fileName, schema.columns, sampleData[key] || [])
+}
 
 async function handleLoadSample({ size, withFormattingDefects = false }) {
   ws.loadSampleData(size, { withFormattingDefects })
@@ -149,20 +158,45 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
       </div>
 
       <div class="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-        <div v-for="key in DATASET_ORDER" :key="key" class="rounded-xl border border-slate-200 p-3.5">
-          <p class="font-mono text-xs font-bold text-primary-700">{{ DATASET_SCHEMAS[key].fileName }}</p>
-          <h3 class="mt-0.5 text-sm font-bold">{{ tr(DATASET_SCHEMAS[key].titleTh, DATASET_SCHEMAS[key].titleEn) }}</h3>
-          <p class="mt-1 text-xs text-slate-600">{{ tr(DATASET_SCHEMAS[key].descTh, DATASET_SCHEMAS[key].descEn) }}</p>
-          <div class="mt-2.5 flex flex-wrap gap-1">
-            <span
-              v-for="col in DATASET_SCHEMAS[key].columns"
-              :key="col"
-              class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
-            >
-              {{ col }}
-            </span>
+        <article
+          v-for="key in DATASET_ORDER"
+          :key="key"
+          class="guide-schema-card flex flex-col justify-between gap-3.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/35 p-4 transition-all hover:border-primary-600/60 hover:shadow-xs"
+        >
+          <div>
+            <p class="font-mono text-xs font-bold text-primary-700">{{ DATASET_SCHEMAS[key].fileName }}</p>
+            <h3 class="mt-0.5 text-sm font-bold">{{ tr(DATASET_SCHEMAS[key].titleTh, DATASET_SCHEMAS[key].titleEn) }}</h3>
+            <p class="mt-1 text-xs text-slate-600">{{ tr(DATASET_SCHEMAS[key].descTh, DATASET_SCHEMAS[key].descEn) }}</p>
+            <div class="mt-2.5 flex flex-wrap gap-1">
+              <span
+                v-for="col in DATASET_SCHEMAS[key].columns"
+                :key="col"
+                class="guide-col-chip rounded-md border border-slate-200/80 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+              >
+                {{ col }}
+              </span>
+            </div>
           </div>
-        </div>
+
+          <div class="flex items-center gap-2 border-t border-emerald-200/60 pt-3">
+            <button
+              type="button"
+              class="guide-preview-btn inline-flex min-h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-100/80 px-2.5 py-1.5 text-xs font-bold text-emerald-900 transition-colors hover:border-primary-700 hover:bg-primary-700 hover:text-white"
+              @click="sampleModal?.open(key)"
+            >
+              <Eye class="size-3.5" />
+              <span>{{ tr('ดูตัวอย่าง', 'Preview') }}</span>
+            </button>
+            <button
+              type="button"
+              class="guide-download-btn inline-flex min-h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-primary-600 hover:bg-emerald-50 hover:text-primary-800"
+              @click="downloadSchemaSample(key)"
+            >
+              <Download class="size-3.5" />
+              <span>{{ tr('ดาวน์โหลด', 'Download') }}</span>
+            </button>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -233,3 +267,40 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
     <ActionModal ref="noticeModal" />
   </div>
 </template>
+
+<style scoped>
+:global(:root[data-theme="dark"]) .guide-schema-card {
+  background-color: rgba(16, 185, 129, 0.08);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+:global(:root[data-theme="dark"]) .guide-col-chip {
+  background-color: #101d1a;
+  border-color: #2b423b;
+  color: #cbd5e1;
+}
+
+:global(:root[data-theme="dark"]) .guide-preview-btn {
+  background-color: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+}
+
+:global(:root[data-theme="dark"]) .guide-preview-btn:hover {
+  background-color: #059669;
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+:global(:root[data-theme="dark"]) .guide-download-btn {
+  background-color: #182925;
+  border-color: #334f47;
+  color: #e2e8f0;
+}
+
+:global(:root[data-theme="dark"]) .guide-download-btn:hover {
+  background-color: #213832;
+  border-color: #34d399;
+  color: #ffffff;
+}
+</style>
