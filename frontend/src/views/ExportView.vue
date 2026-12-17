@@ -269,6 +269,37 @@ function handleDownloadAuditReport() {
         </p>
       </section>
 
+      <!-- Document Metadata Settings -->
+      <section class="card mt-5">
+        <p class="section-label">{{ tr('หัวเอกสารสำหรับส่งออก Excel / Word / PDF', 'DOCUMENT HEADER METADATA') }}</p>
+        <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label for="meta-inst-th" class="block text-xs font-semibold text-slate-600">
+              {{ tr('ชื่อสถานศึกษา (ไทย)', 'Institution (TH)') }}
+            </label>
+            <input id="meta-inst-th" v-model="ws.meta.institutionTh" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="meta-inst-en" class="block text-xs font-semibold text-slate-600">
+              {{ tr('ชื่อสถานศึกษา (EN)', 'Institution (EN)') }}
+            </label>
+            <input id="meta-inst-en" v-model="ws.meta.institutionEn" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="meta-term-th" class="block text-xs font-semibold text-slate-600">
+              {{ tr('ภาคเรียน (ไทย)', 'Academic Term (TH)') }}
+            </label>
+            <input id="meta-term-th" v-model="ws.meta.termTh" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="meta-term-en" class="block text-xs font-semibold text-slate-600">
+              {{ tr('ภาคเรียน (EN)', 'Academic Term (EN)') }}
+            </label>
+            <input id="meta-term-en" v-model="ws.meta.termEn" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+          </div>
+        </div>
+      </section>
+
       <!-- Formal Document & Evidence Exports -->
       <section class="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <!-- Excel -->
@@ -277,9 +308,9 @@ function handleDownloadAuditReport() {
             <div class="icon-tile"><FileSpreadsheet class="size-5" /></div>
             <div>
               <span class="status-chip bg-emerald-50 text-emerald-800">.xlsx</span>
-              <h3 class="mt-1.5 text-base font-bold">{{ tr('ส่งออก Excel (ExcelJS)', 'Styled Excel (.xlsx)') }}</h3>
+              <h3 class="mt-1.5 text-base font-bold">{{ tr('ส่งออก Excel (.xlsx)', 'Styled Excel (.xlsx)') }}</h3>
               <p class="mt-1 text-xs text-slate-600">
-                {{ tr('แยกชีตต่อกลุ่ม/ครู/ห้อง พร้อมสรุปรายวิชา เส้นขอบนอกคมชัด (mergeCellsWithoutStyle) และความสูงแถวอัตโนมัติ', 'One styled sheet per entity with summary table, clean outer borders, and dynamic Thai row heights.') }}
+                {{ tr('แยกชีตต่อกลุ่ม/ครู/ห้อง พร้อมตารางสรุปรายวิชา เส้นขอบตารางคมชัด และปรับความสูงแถวอัตโนมัติ', 'One styled sheet per entity with summary table, crisp borders, and dynamic Thai row heights.') }}
               </p>
             </div>
           </div>
