@@ -154,6 +154,7 @@ export function mapBackendAssignmentsToEntries(assignments = []) {
 export const useWorkspaceStore = defineStore('workspace', () => {
   const datasets = ref(createEmptyDatasets())
   const fileNames = ref({})
+  const datasetFormat = ref('')
 
   const meta = ref({
     institutionTh: 'วิทยาลัยเทคโนโลยีศูนย์ภูมิภาค',
@@ -248,33 +249,35 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (undoStack.value.length > 40) undoStack.value.shift()
   }
 
-  function setTableRows(key, rows, fileName = '') {
-    if (!DATASET_SCHEMAS[key]) return
-    datasets.value = {
-      ...datasets.value,
-      [key]: rows.map((row) => ({ ...row })),
-    }
-    fileNames.value = {
-      ...fileNames.value,
-      [key]: fileName || DATASET_SCHEMAS[key].fileName,
-    }
-    markDatasetDirty()
-    clearStaleSchedule()
+  function importTables({ tables, names }, format, name = '') {
+    const isComplete = DATASET_ORDER.every((key) => Object.hasOwn(tables, key))
+    datasets.value = { ...datasets.value, ...tables }
+    fileNames.value = { ...fileNames.value, ...names }
+    datasetFormat.value = format
+    // A new import must not overwrite a previously saved dataset or undo into it.
+    backendDatasetId.value = null
+    backendDatasetVersion.value = null
+    backendDatasetName.value = name
+    backendDatasetDirty.value = true
+    undoStack.value = []
+    cleansingLog.value = isComplete
+      ? []
+      : cleansingLog.value.filter((entry) => !Object.hasOwn(tables, entry.table))
+    scheduleResult.value = null
+    scheduleUndoStack.value = []
+    writeSessionSchedule(null)
   }
 
   function clearTable(key) {
     if (!DATASET_SCHEMAS[key]) return
-    datasets.value = { ...datasets.value, [key]: [] }
-    const nextNames = { ...fileNames.value }
-    delete nextNames[key]
-    fileNames.value = nextNames
-    markDatasetDirty()
-    clearStaleSchedule()
+    importTables({ tables: { [key]: [] }, names: {} }, '')
+    delete fileNames.value[key]
   }
 
   function clearAllDatasets() {
     datasets.value = createEmptyDatasets()
     fileNames.value = {}
+    datasetFormat.value = ''
     backendDatasetId.value = null
     backendDatasetVersion.value = null
     backendDatasetName.value = ''
@@ -288,22 +291,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function loadSampleData(size = 'small', { withFormattingDefects = false } = {}) {
     const sample = createSizedSampleDatasets(size, { withFormattingDefects })
-    datasets.value = cloneDatasets(sample)
     const names = {}
     const prefix = withFormattingDefects ? `sample_${size}_dirty_` : `sample_${size}_`
     for (const key of DATASET_ORDER) {
       names[key] = `${prefix}${DATASET_SCHEMAS[key].fileName}`
     }
-    fileNames.value = names
-    backendDatasetId.value = null
-    backendDatasetVersion.value = null
-    backendDatasetName.value = `Sample ${size.toUpperCase()}`
-    backendDatasetDirty.value = true
-    undoStack.value = []
-    cleansingLog.value = []
-    scheduleResult.value = null
-    scheduleUndoStack.value = []
-    writeSessionSchedule(null)
+    importTables({ tables: sample, names }, 'sample', `Sample ${size.toUpperCase()}`)
   }
 
   /**
@@ -321,17 +314,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       loaded[key] = mapRowsToSchema(key, rows)
       names[key] = `${sampleId}_${DATASET_SCHEMAS[key].fileName}`
     }
-    datasets.value = loaded
-    fileNames.value = names
-    backendDatasetId.value = null
-    backendDatasetVersion.value = null
-    backendDatasetName.value = bundle?.sample?.name || sampleId.toUpperCase()
-    backendDatasetDirty.value = true
-    undoStack.value = []
-    cleansingLog.value = []
-    scheduleResult.value = null
-    scheduleUndoStack.value = []
-    writeSessionSchedule(null)
+    importTables({ tables: loaded, names }, 'sample', bundle?.sample?.name || sampleId.toUpperCase())
     return bundle
   }
 
@@ -405,6 +388,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const names = {}
     for (const key of DATASET_ORDER) names[key] = DATASET_SCHEMAS[key].fileName
     fileNames.value = names
+    datasetFormat.value = rec.detectedFormat || ''
     backendDatasetId.value = rec.id
     backendDatasetVersion.value = rec.version
     backendDatasetName.value = rec.name
@@ -741,6 +725,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
     }
     datasets.value = nextDatasets
+    datasetFormat.value = ''
     fileNames.value = payload.fileNames && typeof payload.fileNames === 'object' ? { ...payload.fileNames } : {}
     if (payload.meta) meta.value = { ...meta.value, ...payload.meta }
     if (Array.isArray(payload.specialRules)) specialRules.value = [...payload.specialRules]
@@ -764,6 +749,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   return {
     datasets,
     fileNames,
+    datasetFormat,
     meta,
     backendDatasetId,
     backendDatasetVersion,
@@ -790,7 +776,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     liveAudit,
     enabledCustomConstraintsCount,
     undoMoveCount,
-    setTableRows,
+    importTables,
     clearTable,
     clearAllDatasets,
     loadSampleData,

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyIssueFix, executeSafeAutoFixAll } from '../src/lib/autoCorrect.js'
 import { describeChange, mapBackendCleansingLog, markWhitespace } from '../src/lib/cleaningPreview.js'
-import { formatLabel, reviewUpload, validateUpload } from '../src/lib/datasetUpload.js'
-import { createSizedSampleDatasets, DATASET_ORDER } from '../src/lib/schemas.js'
+import { toCsvString } from '../src/lib/csv.js'
+import { formatLabel, parseUploadBundle, parseUploadTables, validateUpload } from '../src/lib/datasetUpload.js'
+import { createSizedSampleDatasets, DATASET_ORDER, DATASET_SCHEMAS } from '../src/lib/schemas.js'
 import { validateDatasets } from '../src/lib/validate.js'
 
 test('the 9-change preview does not mutate the sample and matches the confirmed changes', () => {
@@ -77,13 +78,38 @@ test('full uploads accept the four formats with a 15 MB limit per file', () => {
   assert.equal(formatLabel('csv_multipart'), 'CSV × 7')
 })
 
-test('header-only templates cannot replace the workspace, even if the API accepts them', () => {
-  const rawRowCounts = Object.fromEntries(DATASET_ORDER.map((key) => [key, 0]))
-  const report = { ok: true, summary: { rawRowCounts } }
-  const result = reviewUpload(report)
-  assert.equal(result.ok, false)
-  assert.equal(result.errors.length, 7)
-  assert.equal(report.ok, true)
-  const failed = { ok: false, errors: [{ code: 'MISSING_FILE' }] }
-  assert.equal(reviewUpload(failed), failed)
+function rawSampleFiles() {
+  const data = createSizedSampleDatasets('small', { withFormattingDefects: true })
+  return Object.fromEntries(DATASET_ORDER.map((key) => [
+    key, toCsvString(DATASET_SCHEMAS[key].columns, data[key]),
+  ]))
+}
+
+test('import retains all nine fixes until the user confirms on the validation screen', () => {
+  const { tables } = parseUploadBundle(rawSampleFiles())
+  assert.equal(tables.teacher[1].role, '  Teacher ')
+  assert.deepEqual(tables.teacher.at(-1), tables.teacher[0])
+  assert.equal(validateDatasets(tables).autoCount, 9)
+  const preview = executeSafeAutoFixAll(tables)
+  assert.equal(preview.logs.length, 9)
+  assert.equal(tables.teacher.length, preview.datasets.teacher.length + 1)
+  assert.equal(tables.teacher[1].role, '  Teacher ')
+})
+
+test('manual conflicts and real blank rows reach validation, ignoring only the final newline', () => {
+  const { tables } = parseUploadTables([{
+    name: 'teacher.csv',
+    text: 'teacher_id,teacher_name,role\r\nT1,A,Teacher\r\nT1,B,Teacher\r\n,,\r\n',
+  }])
+  assert.equal(tables.teacher.length, 3)
+  const report = validateDatasets(tables)
+  assert.ok(report.manualIssues.some((item) => item.code === 'CONFLICTING_DUPLICATE_PK'))
+  assert.deepEqual(report.autoIssues.map((item) => item.code), ['BLANK_ROW'])
+})
+
+test('reject missing or header-only tables before the workspace is replaced', () => {
+  const files = rawSampleFiles()
+  assert.throws(() => parseUploadBundle({ ...files, teacher: 'teacher_id,teacher_name,role\n' }), /teacher.csv/)
+  assert.throws(() => parseUploadBundle({ ...files, subject: undefined }), /subject.csv/)
+  assert.throws(() => parseUploadBundle({ ...files, room: files.teacher }), /room.csv/)
 })

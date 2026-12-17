@@ -35,14 +35,12 @@ export function parseCsvText(rawText) {
   const headers = (parsed.meta?.fields || []).map((h) => normalizeHeader(h)).filter(Boolean)
   const rawRows = parsed.data || []
 
-  // Drop trailing EOF empty line produced by final newline only
-  const trimmedTail = [...rawRows]
-  while (
-    trimmedTail.length > 0 &&
-    Object.values(trimmedTail[trimmedTail.length - 1]).every((v) => v === undefined || v === null || v === '')
-  ) {
-    trimmedTail.pop()
-  }
+  // PapaParse adds one synthetic record after a final newline. Keep actual
+  // blank records (including a trailing ",,") for the validation screen.
+  const trimmedTail = /[\r\n]$/.test(cleaned) && rawRows.at(-1) &&
+    Object.values(rawRows.at(-1)).every((v) => v == null || v === '')
+    ? rawRows.slice(0, -1)
+    : rawRows
 
   const rows = trimmedTail.map((rawRow) => {
     const row = {}

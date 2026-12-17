@@ -39,10 +39,10 @@ function datasetSummaryDto(record) {
   }
 }
 
-async function resolveIncomingDatasetFiles(req) {
+async function resolveIncomingDatasetFiles(req, options) {
   // 1. Multipart form-data (.csv x7, .xlsx, .zip, or .json)
   if (Array.isArray(req.files) && req.files.length > 0) {
-    const extracted = await extractFilesFromMultipart(req.files)
+    const extracted = await extractFilesFromMultipart(req.files, options)
     return {
       rawFiles: extracted.files,
       sourceType: 'upload',
@@ -203,11 +203,15 @@ export function createDatasetsRouter({ store, requireAuth }) {
     })
   })
 
-  // Unified multipart/JSON upload endpoint (supports mode=preview|commit, default commit)
+  // Workspace imports only unpack the source. Existing API clients can still preview or commit.
   router.post('/upload', requireAuth, optionalMultipartMiddleware, async (req, res) => {
     const mode = String(req.body?.mode || req.query.mode || 'commit').trim().toLowerCase()
-    if (mode !== 'preview' && mode !== 'commit') {
-      throw new AppError(400, 'INVALID_MODE', "mode must be 'preview' or 'commit'")
+    if (!['extract', 'preview', 'commit'].includes(mode)) {
+      throw new AppError(400, 'INVALID_MODE', "mode must be 'extract', 'preview' or 'commit'")
+    }
+    if (mode === 'extract') {
+      const { rawFiles, detectedFormat } = await resolveIncomingDatasetFiles(req, { preserveBlankRows: true })
+      return res.json({ mode, detectedFormat, autoCleanse: false, files: rawFiles })
     }
     const autoCleanse = parseBooleanField(req.body?.autoCleanse, true)
     const { rawFiles, sourceType, detectedFormat, sampleId, defaultName } =

@@ -20,6 +20,7 @@ import AutoFixPreviewModal from '../components/AutoFixPreviewModal.vue'
 import CleaningChanges from '../components/CleaningChanges.vue'
 import { applyIssueFix, executeSafeAutoFixAll } from '../lib/autoCorrect'
 import { markWhitespace, trimMethod } from '../lib/cleaningPreview'
+import { formatLabel } from '../lib/datasetUpload'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { downloadCleanedDataZip } from '../lib/exportCleaned'
 import { tr } from '../lib/preferences'
@@ -162,7 +163,7 @@ async function handleDownloadBackendLog() {
 
       <button type="button" class="btn-ghost" :disabled="ws.loadedDatasetCount === 0" @click="handleDownloadZip">
         <Archive class="size-4" />
-        <span>{{ tr('โหลดไฟล์ที่ล้างแล้ว (.zip)', 'Cleaned ZIP + Log') }}</span>
+        <span>{{ tr('โหลดข้อมูลปัจจุบัน (.zip)', 'Download current data (.zip)') }}</span>
       </button>
 
       <button
@@ -197,8 +198,8 @@ async function handleDownloadBackendLog() {
         <span>
           {{
             tr(
-              `พรีวิวก่อนแก้ไข (${ws.validationReport.autoCount})`,
-              `Preview fixes (${ws.validationReport.autoCount})`,
+              `ดูก่อนและหลังแก้ไข (${ws.validationReport.autoCount})`,
+              `Before / After (${ws.validationReport.autoCount})`,
             )
           }}
         </span>
@@ -251,7 +252,10 @@ async function handleDownloadBackendLog() {
       <!-- KPI Summary Row -->
       <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div class="metric">
-          <p class="text-xs font-semibold text-slate-500">{{ tr('พบข้อผิดปกติรวม', 'Total Issues') }}</p>
+          <p class="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
+            {{ tr('พบข้อผิดปกติรวม', 'Total Issues') }}
+            <span v-if="ws.datasetFormat" class="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-800">{{ formatLabel(ws.datasetFormat) }}</span>
+          </p>
           <p class="metric-value" :class="ws.validationReport.totalCount === 0 ? 'text-primary-700' : 'text-amber-700'">
             {{ ws.validationReport.totalCount }}
           </p>
@@ -292,7 +296,7 @@ async function handleDownloadBackendLog() {
       <section class="card mt-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p class="section-label">{{ tr('สรุปจำนวนข้อมูลหลังทำความสะอาด', 'POST-CLEAN DATA SUMMARY') }}</p>
+            <p class="section-label">{{ tr('สรุปข้อมูลปัจจุบัน', 'Current data summary') }}</p>
             <h2 class="mt-0.5 text-base font-bold">
               {{
                 tr(
@@ -609,7 +613,7 @@ async function handleDownloadBackendLog() {
 
     <AutoFixPreviewModal
       v-if="preview"
-      :title="tr('พรีวิวก่อนแก้ไข', 'Preview fixes')"
+      :title="tr('เปรียบเทียบก่อนและหลังแก้ไข', 'Before and after')"
       :entries="preview.entries"
       :confirm-label="preview.issue
         ? tr('ยืนยันแก้ไขรายการนี้', 'Apply this change')

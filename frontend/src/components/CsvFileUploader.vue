@@ -40,7 +40,7 @@ function select(files) {
     <Loader2 v-if="busy" class="mb-2 size-8 animate-spin text-primary-700" />
     <FolderUp v-else class="pointer-events-none mb-2 size-8 text-primary-700" />
     <span class="pointer-events-none text-base font-bold text-slate-800 sm:text-lg">
-      <template v-if="busy">{{ tr('กำลังตรวจไฟล์…', 'Checking files…') }}</template>
+      <template v-if="busy">{{ tr('กำลังนำเข้าข้อมูล…', 'Importing data…') }}</template>
       <template v-else>
         {{ tr('ลากไฟล์มาวางที่นี่ หรือ', 'Drop files here or') }}
         <span class="text-primary-700 underline underline-offset-4">{{ tr('เลือกไฟล์จากเครื่อง', 'browse') }}</span>

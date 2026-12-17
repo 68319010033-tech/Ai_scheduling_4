@@ -1,20 +1,43 @@
+import { detectDatasetType, mapRowsToSchema, parseCsvText } from './csv.js'
 import { tr } from './preferences.js'
 import { DATASET_ORDER, DATASET_SCHEMAS } from './schemas.js'
 
 const extensions = ['csv', 'xlsx', 'zip', 'json']
 
-// A workbook with just the template headers passes the server's schema audit.
-// Each of the seven workspace tables also needs data before it can be used.
-export function reviewUpload(report) {
-  if (typeof report?.ok !== 'boolean') throw new Error(tr('ผลตรวจไฟล์ไม่ถูกต้อง', 'Invalid preview response.'))
-  if (!report.ok || !report.summary?.rawRowCounts) return report
-  const missing = DATASET_ORDER.filter((key) => !report.summary.rawRowCounts[key])
-  if (!missing.length) return report
-  const errors = missing.map((key) => ({
-    file: DATASET_SCHEMAS[key].fileName,
-    message: tr('ยังไม่มีข้อมูล กรุณากรอกข้อมูลใต้หัวตาราง', 'This table needs data below the header.'),
-  }))
-  return { ...report, ok: false, errors }
+// Check the file structure here. Only the validation screen handles cell values
+// and duplicate or blank records. Parse the whole selection before replacing any table.
+export function parseUploadTables(sources) {
+  const tables = {}
+  const names = {}
+  for (const { key, name, text } of sources) {
+    if (typeof text !== 'string' || !text.trim()) {
+      throw new Error(tr(`ไม่พบข้อมูลใน ${name}`, `Missing or empty table: ${name}`))
+    }
+    const { headers, rows, errors } = parseCsvText(text)
+    const table = key || detectDatasetType(headers, name)
+    const columns = DATASET_SCHEMAS[table]?.columns
+    if (!columns || !columns.every((column) => headers.includes(column))) {
+      throw new Error(tr(`หัวคอลัมน์ของ ${name} ไม่ตรงกับแม่แบบ`, `Invalid column headers in ${name}`))
+    }
+    if (errors.some((error) => error.type === 'Quotes' || error.code === 'TooManyFields')) {
+      throw new Error(tr(`อ่าน ${name} ไม่ได้ กรุณาตรวจเครื่องหมายคำพูดและจำนวนคอลัมน์`, `Check quotes and column counts in ${name}.`))
+    }
+    if (!rows.length) {
+      throw new Error(tr(`${name} มีเฉพาะหัวตาราง กรุณาเพิ่มข้อมูล`, `${name} has headers but no data.`))
+    }
+    if (tables[table]) {
+      throw new Error(tr(`เลือกตาราง ${table} ซ้ำ กรุณาเลือกเพียงไฟล์เดียวต่อตาราง`, `Select only one file for ${table}.`))
+    }
+    tables[table] = mapRowsToSchema(table, rows)
+    names[table] = name
+  }
+  return { tables, names }
+}
+
+export function parseUploadBundle(files) {
+  return parseUploadTables(DATASET_ORDER.map((key) => ({
+    key, name: DATASET_SCHEMAS[key].fileName, text: files?.[key],
+  })))
 }
 
 export function formatLabel(format) {

@@ -145,8 +145,10 @@ Dry-run parse, cleansing preview, and bottleneck diagnostics without saving. Acc
 *(Possible `detectedFormat`: `"json_csv"`, `"json_tables"`, `"sample"`, `"csv_multipart"`, `"xlsx"`, `"zip"`, `"json_file"`.)*
 
 ### `POST /api/datasets/upload` *(Cookie Auth)*
-Unified upload endpoint designed for drag-and-drop `FormData` (also accepts JSON).  
-Fields: uploaded file(s) (`.csv` × 7, `.xlsx`, `.zip`, or `.json`) + optional `mode` (`"commit"` default | `"preview"`), `name`, `description`, `autoCleanse` (`true` default).  
+The endpoint accepts drag-and-drop `FormData` or JSON. Upload seven CSVs or one XLSX, ZIP or JSON file.
+Optional fields include `mode` (defaults to `commit`), `name`, `description` and `autoCleanse` (defaults to `true` for preview and commit).
+
+- The upload page uses `mode=extract` to receive `200 { "mode": "extract", "detectedFormat": "...", "autoCleanse": false, "files": { "teacher": "<csv>", ... } }`. This mode unpacks the tables without auditing, cleaning or saving a dataset. The validation page handles edits and previews.
 - When `mode=preview`: returns `200 { "ok", "mode": "preview", "detectedFormat", "summary", "diagnostics", "cleansingLog", "warnings", "errors" }`.
 - When `mode=commit`: returns `201 { "mode": "commit", "detectedFormat", "dataset": { ... }, "cleansingLog": [...], "warnings": [...] }`.  
 **Errors:** `400 MISSING_FILES`, `400 INVALID_MODE`, `400 UNSUPPORTED_FILE_FORMAT`, `400 INVALID_UPLOAD_FILE`, `400 TOO_MANY_FILES`, `413 PAYLOAD_TOO_LARGE`, `422 INVALID_DATASET`.
