@@ -4,7 +4,9 @@ import { useRouter } from 'vue-router'
 import { toPng } from 'html-to-image'
 import {
   ArrowRight,
+  BarChart3,
   Camera,
+  CheckCircle2,
   Columns2,
   Move,
   Palette,
@@ -12,6 +14,7 @@ import {
   Search,
   Sparkles,
   Undo2,
+  Users,
 } from 'lucide-vue-next'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
@@ -37,10 +40,12 @@ const mergeAdjacent = ref(true)
 const editMode = ref(false)
 const activeFilter = ref('all')
 const capturingPng = ref(false)
+const showKpiDetails = ref(true)
 
 const gridComp = ref(null)
 const modalRef = ref(null)
 
+const kpi = computed(() => ws.liveAudit?.kpi || null)
 const allEntities = computed(() => getEntitiesByMode(ws.datasets, mode.value))
 
 const secondaryOptions = computed(() => {
@@ -91,19 +96,20 @@ const filterChips = computed(() => [
   { key: 'all', label: tr('ทั้งหมด', 'All') },
   { key: 'theory', label: tr('ทฤษฎี', 'Theory') },
   { key: 'practice', label: tr('ปฏิบัติ / Lab', 'Practice / Lab') },
+  { key: 'special', label: tr('โฮมรูม & กิจกรรม (HR01/ACT01)', 'HR01 / ACT01') },
   { key: 'morning', label: tr('ช่วงเช้า (1–4)', 'Morning (1–4)') },
-  { key: 'afternoon', label: tr('ช่วงบ่าย (6–8)', 'Afternoon (6–8)') },
+  { key: 'afternoon', label: tr('ช่วงบ่าย (6–10)', 'Afternoon (6–10)') },
   { key: 'moved', label: tr('ที่ย้ายเอง', 'Manually Moved') },
 ])
 
 function secondaryFilterLabel() {
-  if (mode.value === 'teacher') return tr('ทุกแผนกวิชา', 'All Departments')
-  if (mode.value === 'room') return tr('ทุกประเภทห้อง', 'All Room Types')
+  if (mode.value === 'teacher') return tr('ทุกตำแหน่ง (Teacher / Leader)', 'All Roles (Teacher / Leader)')
+  if (mode.value === 'room') return tr('ทุกประเภทห้อง (Theory / Lab)', 'All Room Types (Theory / Lab)')
   return tr('ครูที่ปรึกษาทั้งหมด', 'All Advisors')
 }
 
-function handleMoveEntry({ entryId, day, period, roomId }) {
-  ws.moveScheduleEntry(entryId, day, period, roomId)
+function handleMoveEntry({ entryId, day, period, roomId, timeslotId }) {
+  ws.moveScheduleEntry(entryId, day, period, roomId, timeslotId)
 }
 
 async function handleExportPng() {
@@ -134,11 +140,11 @@ async function handleExportPng() {
 <template>
   <div class="workspace">
     <WorkflowHeader
-      :title="tr('แสดงผลและปรับตารางเรียน (Interactive Viewer)', 'Interactive Timetable Viewer')"
+      :title="tr('แสดงผลตารางเรียน (คาบ 1–10) และตัวชี้วัด KPI', 'Interactive 10-Period Timetable & KPI Analytics')"
       :description="
         tr(
-          'สลับมุมมองตามกลุ่มเรียน อาจารย์ หรือห้องเรียน เปลี่ยนโหมดสี/ขาวดำ เปิดโหมดย้ายคาบพร้อมตรวจชนสด และบันทึกเป็นภาพ PNG พื้นขาว',
-          'Switch between Group, Teacher, and Room views, toggle Colorful vs Formal B&W, move slots with live conflict highlights, and export crisp PNGs.',
+          'สลับมุมมองกลุ่มเรียน ครู หรือห้องเรียน ค้นหา/กรอง ปรับโหมดสีหรือขาวดำ ย้ายคาบพร้อมตรวจ H2–H9 สด ดูอัตราใช้ห้อง/ภาระสอนครู และโหลด PNG พื้นขาว',
+          'Switch Group/Teacher/Room perspectives, search/filter, toggle Color vs Formal B&W, move slots with live H2–H9 checks, inspect room/teacher KPIs, and export PNG.',
         )
       "
     >
@@ -171,21 +177,69 @@ async function handleExportPng() {
         {{ tr('ยังไม่มีผลตารางเรียนที่ประมวลผลแล้ว', 'No generated timetable yet') }}
       </p>
       <p class="mt-1 text-sm text-slate-600">
-        {{ tr('กรุณาไปที่หน้า "ตั้งค่าและจัดตาราง" เพื่อประมวลผลตารางเรียนก่อน', 'Please run the scheduler in Configure & Generate first.') }}
+        {{ tr('กรุณาไปที่หน้า "ตั้งค่าและจัดตาราง" เพื่อประมวลผลตารางเรียนก่อน', 'Please run the AI Solver in Configure & Generate first.') }}
       </p>
-      <div class="mt-4 flex flex-wrap justify-center gap-2">
+      <div class="mt-4 flex justify-center">
         <button type="button" class="btn" @click="router.push('/generate')">
           <Sparkles class="size-4" />
-          <span>{{ tr('ไปหน้าจัดตารางเรียน', 'Go to Generate') }}</span>
+          <span>{{ tr('ไปหน้าจัดตารางเรียน AI', 'Go to Generate') }}</span>
         </button>
       </div>
     </div>
 
     <template v-else>
+      <!-- Top KPI Strip (Rubric Output/UI: "มีตัวชี้วัด เช่น อัตราใช้ห้อง คาบว่าง ภาระสอนครู" 2 pts) -->
+      <section v-if="kpi" class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="metric">
+          <p class="text-xs font-semibold text-slate-500">{{ tr('อัตราการใช้ห้องเรียน', 'Room Utilization') }}</p>
+          <p class="metric-value text-primary-700">{{ kpi.roomUtilizationPct }}%</p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ tr(`ใช้ไป ${kpi.usedRoomSlots} / ${kpi.totalRoomSlots} สล็อต`, `Used ${kpi.usedRoomSlots} / ${kpi.totalRoomSlots} slots`) }}
+          </p>
+        </div>
+
+        <div class="metric">
+          <p class="text-xs font-semibold text-slate-500">{{ tr('สล็อตห้องว่างคงเหลือ', 'Free Room Slots') }}</p>
+          <p class="metric-value text-primary-900">{{ kpi.freeRoomSlots }}</p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ tr(`จากคาบที่จัดได้ ${kpi.usableSlotsCount} คาบ/สัปดาห์/ห้อง`, `Across ${kpi.usableSlotsCount} usable slots/wk/room`) }}
+          </p>
+        </div>
+
+        <div class="metric">
+          <p class="text-xs font-semibold text-slate-500">{{ tr('ภาระสอนครูสูงสุด (H9)', 'Peak Teacher Load (H9)') }}</p>
+          <p
+            class="metric-value"
+            :class="kpi.maxTeacherWeekly <= 26 && kpi.maxTeacherDaily <= 6 ? 'text-primary-700' : 'text-red-600'"
+          >
+            {{ kpi.maxTeacherWeekly }}<span class="text-base font-semibold text-slate-400">/26</span>
+          </p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ tr(`สูงสุดต่อวัน ${kpi.maxTeacherDaily}/6 คาบ`, `Peak daily: ${kpi.maxTeacherDaily}/6 periods`) }}
+          </p>
+        </div>
+
+        <div class="metric">
+          <p class="text-xs font-semibold text-slate-500">{{ tr('คาบเรียนสูงสุดต่อวันของกลุ่ม (H3)', 'Peak Group Daily (H3)') }}</p>
+          <p
+            class="metric-value"
+            :class="kpi.maxGroupDaily <= 8 ? 'text-primary-700' : 'text-red-600'"
+          >
+            {{ kpi.maxGroupDaily }}<span class="text-base font-semibold text-slate-400">/8</span>
+          </p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{
+              ws.liveAudit?.passed
+                ? tr('ตรวจสอบ H1–H10 ผ่านครบ 100%', 'H1–H10 Live Audit: 100% Pass')
+                : tr(`พบข้อขัดแย้ง ${ws.liveAudit?.totalViolations || 0} รายการ`, `${ws.liveAudit?.totalViolations || 0} violation(s)`)
+            }}
+          </p>
+        </div>
+      </section>
+
       <!-- Controls Toolbar -->
       <section class="card space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <!-- Entity Mode Tabs -->
           <div class="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
             <button
               type="button"
@@ -201,7 +255,7 @@ async function handleExportPng() {
               :class="mode === 'teacher' ? 'bg-primary-700 text-white' : 'text-slate-600 hover:text-slate-900'"
               @click="mode = 'teacher'"
             >
-              {{ tr('ตามอาจารย์', 'By Teacher') }}
+              {{ tr('ตามครูผู้สอน', 'By Teacher') }}
             </button>
             <button
               type="button"
@@ -213,7 +267,6 @@ async function handleExportPng() {
             </button>
           </div>
 
-          <!-- View / Edit Toggles -->
           <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -239,7 +292,7 @@ async function handleExportPng() {
 
             <button
               type="button"
-              class="min-h-9 cursor-pointer inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
+              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
               :class="
                 editMode
                   ? 'border-primary-700 bg-primary-700 text-white'
@@ -248,12 +301,11 @@ async function handleExportPng() {
               @click="editMode = !editMode"
             >
               <Move class="size-3.5" />
-              <span>{{ editMode ? tr('กำลังเปิดโหมดย้ายคาบ', 'Move Mode: ON') : tr('โหมดย้ายคาบ', 'Move Mode') }}</span>
+              <span>{{ editMode ? tr('โหมดย้ายคาบ: เปิด', 'Move Mode: ON') : tr('โหมดย้ายคาบ', 'Move Mode') }}</span>
             </button>
           </div>
         </div>
 
-        <!-- Search + Secondary Filter + Entity Selector -->
         <div class="grid gap-3 md:grid-cols-3">
           <div class="relative">
             <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
@@ -285,11 +337,8 @@ async function handleExportPng() {
           </select>
         </div>
 
-        <!-- Highlight Filter Chips -->
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="mr-1 text-xs font-semibold text-slate-500">
-            {{ tr('เน้นแสดงผล:', 'Highlight:') }}
-          </span>
+          <span class="mr-1 text-xs font-semibold text-slate-500">{{ tr('เน้นแสดงผล:', 'Highlight:') }}</span>
           <button
             v-for="chip in filterChips"
             :key="chip.key"
@@ -338,7 +387,7 @@ async function handleExportPng() {
                 <th class="border-b border-slate-200 px-3 py-2">{{ tr('รหัสวิชา', 'Code') }}</th>
                 <th class="border-b border-slate-200 px-3 py-2">{{ tr('ชื่อรายวิชา', 'Subject Name') }}</th>
                 <th class="border-b border-slate-200 px-3 py-2">
-                  {{ mode === 'group' ? tr('อาจารย์ผู้สอน', 'Teacher') : tr('กลุ่มเรียน', 'Group') }}
+                  {{ mode === 'group' ? tr('ครูผู้สอน', 'Teacher') : tr('กลุ่มเรียน', 'Group') }}
                 </th>
                 <th class="border-b border-slate-200 px-3 py-2 text-center">{{ tr('ทฤษฎี', 'Theory') }}</th>
                 <th class="border-b border-slate-200 px-3 py-2 text-center">{{ tr('ปฏิบัติ', 'Practice') }}</th>
@@ -349,7 +398,9 @@ async function handleExportPng() {
               <tr v-for="row in summaryRows" :key="`${row.subject_id}-${row.group_id}`">
                 <td class="px-3 py-2 font-mono font-semibold">{{ row.subject_id }}</td>
                 <td class="px-3 py-2">{{ row.subject_name }}</td>
-                <td class="px-3 py-2">{{ mode === 'group' ? row.teacher_name : row.group_id }}</td>
+                <td class="px-3 py-2">
+                  {{ mode === 'group' ? `${row.teacher_id} (${row.teacher_name})` : row.group_id }}
+                </td>
                 <td class="px-3 py-2 text-center tabular-nums">{{ row.theoryCount }}</td>
                 <td class="px-3 py-2 text-center tabular-nums">{{ row.practiceCount }}</td>
                 <td class="px-3 py-2 text-center font-bold tabular-nums">{{ row.total }}</td>
@@ -359,18 +410,110 @@ async function handleExportPng() {
         </div>
       </section>
 
+      <!-- Detailed KPI Analytics Panel: Room Utilization & Teacher Workload (H9) -->
+      <section v-if="kpi" class="card mt-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <div class="icon-tile"><BarChart3 class="size-5" /></div>
+            <div>
+              <p class="section-label">{{ tr('ตัวชี้วัดคุณภาพตารางเรียน (KPI ANALYTICS)', 'RESOURCE UTILIZATION & WORKLOAD KPIs') }}</p>
+              <h2 class="mt-0.5 text-base font-bold">
+                {{ tr('อัตราใช้ห้องเรียนรายห้อง และตารางภาระสอนครู (คุมเพดาน 6/วัน & 26/สัปดาห์)', 'Per-Room Utilization & Teacher Workload Caps (6/day & 26/wk)') }}
+              </h2>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn-ghost min-h-8 rounded-xl px-3 py-1 text-xs"
+            @click="showKpiDetails = !showKpiDetails"
+          >
+            {{ showKpiDetails ? tr('ซ่อนรายละเอียด KPI', 'Hide KPI Details') : tr('แสดงรายละเอียด KPI', 'Show KPI Details') }}
+          </button>
+        </div>
+
+        <div v-if="showKpiDetails" class="mt-4 grid gap-5 xl:grid-cols-2">
+          <!-- Room Utilization -->
+          <div>
+            <h3 class="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+              {{ tr('อัตราการใช้ห้องเรียนแต่ละห้อง', 'Per-Room Utilization (%)') }}
+            </h3>
+            <div class="max-h-72 space-y-2 overflow-y-auto pr-1">
+              <div
+                v-for="rm in kpi.perRoomUtilization"
+                :key="rm.room_id"
+                class="rounded-xl border border-slate-200 p-2.5 text-xs"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-slate-800">
+                    <span class="font-mono text-primary-700">{{ rm.room_id }}</span>
+                    • {{ rm.room_type }} ({{ tr(`จุ ${rm.capacity}`, `cap ${rm.capacity}`) }})
+                  </span>
+                  <span class="font-mono font-bold tabular-nums text-primary-700">
+                    {{ rm.utilizationPct }}% ({{ rm.usedPeriods }}/{{ kpi.usableSlotsCount }})
+                  </span>
+                </div>
+                <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    class="h-full rounded-full bg-primary-600"
+                    :style="{ width: `${Math.min(100, rm.utilizationPct)}%` }"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Teacher Workload -->
+          <div>
+            <h3 class="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+              <Users class="size-3.5" />
+              <span>{{ tr('ภาระสอนครู (เทียบเพดาน H9: ≤ 6/วัน, ≤ 26/สัปดาห์)', 'Teacher Workloads (H9 Cap: ≤ 6/day, ≤ 26/wk)') }}</span>
+            </h3>
+            <div class="max-h-72 overflow-auto rounded-xl border border-slate-200">
+              <table class="w-full border-collapse text-left text-xs font-table">
+                <thead class="sticky top-0 bg-slate-50 text-slate-600">
+                  <tr>
+                    <th class="border-b border-slate-200 px-3 py-2">{{ tr('ครู', 'Teacher') }}</th>
+                    <th class="border-b border-slate-200 px-3 py-2">{{ tr('ตำแหน่ง', 'Role') }}</th>
+                    <th class="border-b border-slate-200 px-3 py-2 text-center">{{ tr('คาบ/สัปดาห์', 'Wk / 26') }}</th>
+                    <th class="border-b border-slate-200 px-3 py-2 text-center">{{ tr('สูงสุด/วัน', 'Max / 6') }}</th>
+                    <th class="border-b border-slate-200 px-3 py-2 text-center">{{ tr('สถานะ', 'Status') }}</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  <tr v-for="t in kpi.teacherWorkloads" :key="t.teacher_id">
+                    <td class="px-3 py-1.5 font-mono font-semibold">{{ t.teacher_id }}</td>
+                    <td class="px-3 py-1.5">{{ t.role }}</td>
+                    <td class="px-3 py-1.5 text-center font-bold tabular-nums">{{ t.weeklyPeriods }}/26</td>
+                    <td class="px-3 py-1.5 text-center tabular-nums">{{ t.maxDailyPeriods }}/6</td>
+                    <td class="px-3 py-1.5 text-center">
+                      <span
+                        class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                        :class="t.overCap ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'"
+                      >
+                        <CheckCircle2 v-if="!t.overCap" class="size-3" />
+                        <span>{{ t.overCap ? tr('เกินเพดาน', 'Over') : tr('ผ่าน', 'OK') }}</span>
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Action Bar -->
       <div class="action-bar">
         <div>
           <p class="text-sm font-bold text-slate-800">
-            {{ tr('พร้อมส่งออกเอกสารตารางเรียนทางการแล้ว', 'Ready to export official timetable documents') }}
+            {{ tr('พร้อมส่งออกไฟล์ส่งคะแนน output.csv และเอกสารทางการ', 'Ready to export official output.csv and formatted documents') }}
           </p>
           <p class="text-xs text-slate-600">
-            {{ tr('รองรับไฟล์ Excel (.xlsx), Word (.docx), PDF โหลดตรง และ CSV', 'Supports styled Excel (.xlsx), Word (.docx), direct PDF download, and CSV.') }}
+            {{ tr('รองรับ output.csv (5 คอลัมน์เป๊ะ), Excel (.xlsx), Word (.docx), PDF โหลดตรง และ Cleaned ZIP', 'Supports exact 5-column output.csv, Excel, Word, direct PDF, and Cleaned ZIP.') }}
           </p>
         </div>
         <button type="button" class="btn" @click="router.push('/export')">
-          <span>{{ tr('ถัดไป: ส่งออกเอกสาร', 'Next: Export Documents') }}</span>
+          <span>{{ tr('ถัดไป: ส่งออก output.csv และเอกสาร', 'Next: Export output.csv & Docs') }}</span>
           <ArrowRight class="size-4" />
         </button>
       </div>

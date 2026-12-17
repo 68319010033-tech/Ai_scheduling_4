@@ -9,7 +9,7 @@ function cloneDatasets(datasets) {
 }
 
 /**
- * Apply a single auto-fixable issue to a cloned datasets object.
+ * Apply a single Rule-4.2-compliant fix (whitespace trim or exact duplicate/blank row deletion).
  */
 export function applyIssueFix(datasets, issue) {
   const next = cloneDatasets(datasets)
@@ -37,9 +37,10 @@ export function applyIssueFix(datasets, issue) {
     }
   }
 
-  if (issue.suggestedValue !== null && issue.suggestedValue !== undefined) {
-    const before = tableRows[issue.row][issue.field] ?? ''
-    tableRows[issue.row][issue.field] = String(issue.suggestedValue)
+  if (issue.fixType === 'trim' && issue.suggestedValue !== null && issue.suggestedValue !== undefined) {
+    const before = String(tableRows[issue.row][issue.field] ?? '')
+    const after = String(issue.suggestedValue)
+    tableRows[issue.row][issue.field] = after
     return {
       datasets: next,
       logEntry: {
@@ -48,8 +49,8 @@ export function applyIssueFix(datasets, issue) {
         table: issue.table,
         row: issue.row + 1,
         field: issue.field,
-        before: String(before),
-        after: String(issue.suggestedValue),
+        before,
+        after,
         reason: issue.code,
       },
     }
@@ -59,13 +60,12 @@ export function applyIssueFix(datasets, issue) {
 }
 
 /**
- * Safe "Auto-Fix All" guarded execution loop:
- * 1. Primary-key fixes first (clears cascading child FK errors automatically)
- * 2. Standard cell value edits next
- * 3. Row deletions (exact duplicates & blank rows) bottom-up (highest row index first)
- * Re-runs validation after each step to guarantee index integrity.
+ * Safe "Auto-Fix All" strictly complying with AI60-FINAL Rule 4.2 & 4.3:
+ * 1. Trim leading/trailing whitespace first (exposing exact post-trim duplicates)
+ * 2. Delete exact duplicates & blank rows bottom-up (highest row index first)
+ * Never guesses missing values, never alters IDs/capacities/hours.
  */
-export function executeSafeAutoFixAll(datasets, maxIterations = 250) {
+export function executeSafeAutoFixAll(datasets, maxIterations = 500) {
   let working = cloneDatasets(datasets)
   const logs = []
   let iterations = 0
@@ -76,25 +76,16 @@ export function executeSafeAutoFixAll(datasets, maxIterations = 250) {
     const autoList = report.autoIssues
     if (autoList.length === 0) break
 
-    // Step 1: Primary-key fixes first
-    const pkFix = autoList.find((i) => i.fixType === 'pk')
-    if (pkFix) {
-      const res = applyIssueFix(working, pkFix)
+    // Step 1: Trim whitespace first
+    const trimFix = autoList.find((i) => i.fixType === 'trim')
+    if (trimFix) {
+      const res = applyIssueFix(working, trimFix)
       working = res.datasets
       if (res.logEntry) logs.push(res.logEntry)
       continue
     }
 
-    // Step 2: Standard cell edits next
-    const cellFix = autoList.find((i) => i.fixType === 'cell')
-    if (cellFix) {
-      const res = applyIssueFix(working, cellFix)
-      working = res.datasets
-      if (res.logEntry) logs.push(res.logEntry)
-      continue
-    }
-
-    // Step 3: Row deletions bottom-up (highest row index first)
+    // Step 2: Bottom-up exact duplicate & blank row deletions
     const deletions = autoList
       .filter((i) => i.fixType === 'delete_row')
       .sort((a, b) => b.row - a.row)

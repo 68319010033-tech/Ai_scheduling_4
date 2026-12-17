@@ -1,10 +1,10 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { Download, FileSpreadsheet, Sparkles, X } from 'lucide-vue-next'
-import { downloadCsvFile } from '../lib/csv'
+import { downloadCsvFile, downloadOutputTemplateCsv } from '../lib/csv'
 import { tr } from '../lib/preferences'
 import {
-  createCleanSampleDatasets,
+  createSizedSampleDatasets,
   DATASET_ORDER,
   DATASET_SCHEMAS,
 } from '../lib/schemas'
@@ -12,13 +12,14 @@ import {
 const emit = defineEmits(['load-sample'])
 
 const dialogRef = ref(null)
-const activeKey = ref('student_group')
-const sampleData = createCleanSampleDatasets()
+const activeKey = ref('teacher')
+const sampleSize = ref('small') // 'small' | 'medium' | 'large'
 
+const sampleData = computed(() => createSizedSampleDatasets(sampleSize.value))
 const activeSchema = computed(() => DATASET_SCHEMAS[activeKey.value])
-const previewRows = computed(() => (sampleData[activeKey.value] || []).slice(0, 6))
+const previewRows = computed(() => (sampleData.value[activeKey.value] || []).slice(0, 6))
 
-function open(initialKey = 'student_group') {
+function open(initialKey = 'teacher') {
   if (DATASET_SCHEMAS[initialKey]) activeKey.value = initialKey
   nextTick(() => {
     if (dialogRef.value && !dialogRef.value.open) {
@@ -38,7 +39,7 @@ function onDialogClick(event) {
 function downloadOne(key) {
   const schema = DATASET_SCHEMAS[key]
   if (!schema) return
-  downloadCsvFile(schema.fileName, schema.columns, sampleData[key] || [])
+  downloadCsvFile(schema.fileName, schema.columns, sampleData.value[key] || [])
 }
 
 function downloadAll() {
@@ -47,8 +48,8 @@ function downloadAll() {
   }
 }
 
-function loadIntoWorkspace(mode) {
-  emit('load-sample', mode)
+function loadIntoWorkspace(size, withFormattingDefects = false) {
+  emit('load-sample', { size, withFormattingDefects })
   close()
 }
 
@@ -62,15 +63,15 @@ defineExpose({ open, close })
     @cancel.prevent="close"
     @click="onDialogClick"
   >
-    <div class="flex max-h-[88dvh] flex-col">
+    <div class="flex max-h-[90dvh] flex-col">
       <!-- Header -->
       <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
         <div>
           <p class="text-xs font-bold uppercase tracking-wider text-primary-700">
-            {{ tr('ตัวอย่างโครงสร้างไฟล์ CSV', 'CSV SCHEMA SAMPLES') }}
+            {{ tr('แม่แบบและชุดตัวอย่าง AI60-FINAL (7 ไฟล์)', 'AI60-FINAL CSV TEMPLATES & SAMPLES (7 FILES)') }}
           </p>
           <h2 class="mt-0.5 text-xl font-bold">
-            {{ tr('ไฟล์ตัวอย่างทั้ง 6 ตาราง (UTF-8 BOM)', 'All 6 Sample CSV Tables (UTF-8 BOM)') }}
+            {{ tr('ตัวอย่างโครงสร้าง 7 ตาราง + ชุดเล็ก/กลาง/ใหญ่', 'All 7 Schemas + Small / Medium / Large Datasets') }}
           </h2>
         </div>
         <button
@@ -85,13 +86,46 @@ defineExpose({ open, close })
 
       <!-- Body -->
       <div class="flex-1 overflow-y-auto p-6">
-        <!-- Dataset Tabs -->
-        <div class="flex flex-wrap gap-2">
+        <!-- Sample Size Selector -->
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold text-slate-700">{{ tr('ขนาดชุดตัวอย่าง:', 'Sample Size:') }}</span>
+            <button
+              v-for="opt in [
+                { key: 'small', label: tr('เล็ก (3 กลุ่ม)', 'Small (3 groups)') },
+                { key: 'medium', label: tr('กลาง (6 กลุ่ม)', 'Medium (6 groups)') },
+                { key: 'large', label: tr('ใหญ่ (12 กลุ่ม)', 'Large (12 groups)') },
+              ]"
+              :key="opt.key"
+              type="button"
+              class="cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors"
+              :class="
+                sampleSize === opt.key
+                  ? 'border-primary-700 bg-primary-700 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+              "
+              @click="sampleSize = opt.key"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="btn-ghost min-h-8 rounded-lg px-3 py-1 text-xs"
+            @click="downloadOutputTemplateCsv"
+          >
+            <Download class="size-3.5" />
+            <span>{{ tr('โหลดแม่แบบ output_template.csv', 'Download output_template.csv') }}</span>
+          </button>
+        </div>
+
+        <!-- 7 Dataset Tabs -->
+        <div class="mt-4 flex flex-wrap gap-1.5">
           <button
             v-for="key in DATASET_ORDER"
             :key="key"
             type="button"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
             :class="
               activeKey === key
                 ? 'border-primary-700 bg-primary-700 text-white'
@@ -100,12 +134,12 @@ defineExpose({ open, close })
             @click="activeKey = key"
           >
             <FileSpreadsheet class="size-3.5" />
-            <span>{{ tr(DATASET_SCHEMAS[key].titleTh, DATASET_SCHEMAS[key].titleEn) }}</span>
+            <span>{{ DATASET_SCHEMAS[key].fileName }}</span>
           </button>
         </div>
 
         <!-- Active Schema Details -->
-        <div class="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+        <div class="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p class="font-bold text-slate-800">
@@ -166,7 +200,7 @@ defineExpose({ open, close })
           {{
             tr(
               `แสดงตัวอย่าง ${previewRows.length} จากทั้งหมด ${sampleData[activeKey].length} แถว`,
-              `Showing ${previewRows.length} of ${sampleData[activeKey].length} sample rows`,
+              `Showing ${previewRows.length} of ${sampleData[activeKey].length} rows`,
             )
           }}
         </p>
@@ -176,24 +210,31 @@ defineExpose({ open, close })
       <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-6 py-4">
         <button type="button" class="btn-ghost min-h-10 rounded-xl px-4 text-xs" @click="downloadAll">
           <Download class="size-4" />
-          <span>{{ tr('ดาวน์โหลด CSV ตัวอย่างครบทั้ง 6 ไฟล์', 'Download All 6 Sample CSVs') }}</span>
+          <span>{{ tr('โหลดครบทั้ง 7 ไฟล์ CSV', 'Download All 7 CSVs') }}</span>
         </button>
 
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
             class="btn-ghost min-h-10 rounded-xl px-4 text-xs"
-            @click="loadIntoWorkspace('dirty')"
+            @click="loadIntoWorkspace(sampleSize, true)"
           >
-            <span>{{ tr('โหลดชุดทดสอบ Auto-Fix (มีจุดผิด)', 'Load Dirty Sample (Test Auto-Fix)') }}</span>
+            <span>{{ tr('โหลดชุดทดสอบ Clean (มีช่องว่าง/แถวซ้ำ)', 'Load Dirty Formatting Test') }}</span>
           </button>
           <button
             type="button"
             class="btn min-h-10 rounded-xl px-4 text-xs"
-            @click="loadIntoWorkspace('clean')"
+            @click="loadIntoWorkspace(sampleSize, false)"
           >
             <Sparkles class="size-4" />
-            <span>{{ tr('โหลดชุดข้อมูลสะอาดเข้าสู่ระบบ', 'Load Clean Sample Dataset') }}</span>
+            <span>
+              {{
+                tr(
+                  `โหลดชุดตัวอย่าง (${sampleSize === 'small' ? 'เล็ก' : sampleSize === 'medium' ? 'กลาง' : 'ใหญ่'})`,
+                  `Load ${sampleSize.toUpperCase()} Sample`,
+                )
+              }}
+            </span>
           </button>
         </div>
       </div>

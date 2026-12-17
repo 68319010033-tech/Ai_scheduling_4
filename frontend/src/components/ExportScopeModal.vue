@@ -107,7 +107,6 @@ defineExpose({ open, close })
       </div>
 
       <div class="mt-4 space-y-4">
-        <!-- Entity Type -->
         <div>
           <p class="text-xs font-semibold text-slate-600">
             {{ tr('1. ประเภทตารางที่ต้องการส่งออก', '1. Timetable Perspective') }}
@@ -116,7 +115,7 @@ defineExpose({ open, close })
             <button
               v-for="opt in [
                 { key: 'group', label: tr('กลุ่มเรียน', 'Groups') },
-                { key: 'teacher', label: tr('อาจารย์', 'Teachers') },
+                { key: 'teacher', label: tr('ครูผู้สอน', 'Teachers') },
                 { key: 'room', label: tr('ห้องเรียน', 'Rooms') },
               ]"
               :key="opt.key"
@@ -134,7 +133,6 @@ defineExpose({ open, close })
           </div>
         </div>
 
-        <!-- Scope -->
         <div>
           <p class="text-xs font-semibold text-slate-600">
             {{ tr('2. ขอบเขตรายการ', '2. Scope Selection') }}
@@ -143,7 +141,7 @@ defineExpose({ open, close })
             <button
               v-for="opt in [
                 { key: 'all', label: tr('ทั้งหมด', 'All') },
-                { key: 'filter', label: tr('ตามกลุ่ม/แผนก', 'By Filter') },
+                { key: 'filter', label: tr('ตามตัวกรอง', 'By Filter') },
                 { key: 'specific', label: tr('เลือกเฉพาะรายการ', 'Specific Items') },
               ]"
               :key="opt.key"
@@ -161,15 +159,14 @@ defineExpose({ open, close })
           </div>
         </div>
 
-        <!-- Secondary Filter Dropdown -->
         <div v-if="scope === 'filter'">
           <label for="exp-filter" class="block text-xs font-semibold text-slate-600">
             {{
               entityMode === 'group'
                 ? tr('เลือกครูที่ปรึกษา', 'Select Advisor')
                 : entityMode === 'teacher'
-                  ? tr('เลือกแผนกวิชา', 'Select Department')
-                  : tr('เลือกประเภทห้อง', 'Select Room Type')
+                  ? tr('เลือกตำแหน่ง (Teacher / Leader)', 'Select Role (Teacher / Leader)')
+                  : tr('เลือกประเภทห้อง (Theory / Lab)', 'Select Room Type (Theory / Lab)')
             }}
           </label>
           <select
@@ -181,7 +178,6 @@ defineExpose({ open, close })
           </select>
         </div>
 
-        <!-- Specific Checkboxes -->
         <div v-if="scope === 'specific'" class="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-3">
           <label
             v-for="item in entities"
@@ -202,12 +198,7 @@ defineExpose({ open, close })
 
       <div class="mt-6 flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
         <p class="text-xs font-semibold text-slate-600">
-          {{
-            tr(
-              `จะส่งออกทั้งหมด ${resolvedEntities.length} ตาราง`,
-              `Exporting ${resolvedEntities.length} timetable sheet(s)`,
-            )
-          }}
+          {{ tr(`จะส่งออกทั้งหมด ${resolvedEntities.length} ตาราง`, `Exporting ${resolvedEntities.length} timetable sheet(s)`) }}
         </p>
 
         <div class="flex gap-2">

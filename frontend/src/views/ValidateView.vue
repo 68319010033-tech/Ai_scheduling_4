@@ -22,14 +22,16 @@ import { useWorkspaceStore } from '../stores/workspace'
 const router = useRouter()
 const ws = useWorkspaceStore()
 
-const activeTab = ref('student_group')
-const highlightedCell = ref(null) // { table, row, field }
+const activeTab = ref('teacher')
+const highlightedCell = ref(null)
 const showAuditLog = ref(false)
+const showGroupSummary = ref(false)
 const modalRef = ref(null)
 const bannerMessage = ref('')
 
 const activeSchema = computed(() => DATASET_SCHEMAS[activeTab.value])
 const activeRows = computed(() => ws.datasets[activeTab.value] || [])
+const summary = computed(() => ws.validationReport.summary)
 
 const issueCellMap = computed(() => {
   const map = new Map()
@@ -56,8 +58,8 @@ function handleAutoFixSingle(issue) {
   const ok = ws.applySingleAutoFix(issue)
   if (ok) {
     bannerMessage.value = tr(
-      `แก้ไขรายการในตาราง ${DATASET_SCHEMAS[issue.table].titleTh} แถวที่ ${issue.row + 1} เรียบร้อยแล้ว`,
-      `Auto-fixed ${DATASET_SCHEMAS[issue.table].titleEn} row ${issue.row + 1}.`,
+      `แก้ไขรายการใน ${DATASET_SCHEMAS[issue.table].fileName} แถวที่ ${issue.row + 1} และบันทึกใน CLEANSING_LOG เรียบร้อยแล้ว`,
+      `Fixed ${DATASET_SCHEMAS[issue.table].fileName} row ${issue.row + 1} and recorded in CLEANSING_LOG.`,
     )
   }
 }
@@ -67,17 +69,17 @@ async function handleAutoFixAll() {
   if (count === 0) return
   const confirmed = await modalRef.value?.ask(
     tr(
-      `ระบบจะแก้ไขเฉพาะจุดที่รูปแบบชัดเจน ${count} รายการ (แก้รหัสหลักก่อน → แก้รูปแบบค่า → ลบแถวซ้ำ/แถวว่างจากล่างขึ้นบน) โดยไม่เดาข้อมูลที่ขาดหาย และสามารถกด Undo ย้อนกลับได้`,
-      `Auto-fix ${count} unambiguous issues (Primary keys first → cell formatting → bottom-up duplicate/blank row removal). Missing or conflicting data will never be guessed, and you can Undo anytime.`,
+      `ระบบจะแก้ไขตามกติกาข้อ 4.2 เท่านั้น (${count} รายการ): ตัดช่องว่างหน้า/หลังก่อน แล้วลบแถวซ้ำทุกช่อง/แถวว่างจากล่างขึ้นบน โดยห้ามเดาหรือปรับข้อเท็จจริง พร้อมบันทึก CLEANSING_LOG.csv และกด Undo ย้อนกลับได้`,
+      `Apply Rule-4.2-compliant auto-fixes (${count} items): trim leading/trailing spaces first, then remove exact duplicates/blank rows bottom-up. Never alters facts. Recorded in CLEANSING_LOG.csv with full Undo.`,
     ),
-    tr('ให้ระบบแก้ทั้งหมด', 'Auto-Fix All'),
-    { title: tr('ยืนยันการแก้ไขอัตโนมัติอย่างปลอดภัย', 'Confirm Safe Auto-Fix All') },
+    tr('ให้ระบบทำความสะอาดตามกติกา 4.2', 'Run Rule-4.2 Auto-Fix All'),
+    { title: tr('ยืนยันการทำความสะอาดข้อมูลอย่างปลอดภัย', 'Confirm Safe Data Cleansing') },
   )
   if (!confirmed) return
   const fixed = ws.runAutoFixAll()
   bannerMessage.value = tr(
-    `ระบบแก้ไขอัตโนมัติสำเร็จ ${fixed} รายการ (บันทึกใน Audit Log และสามารถกด Undo ได้)`,
-    `Safely auto-fixed ${fixed} issues (recorded in Audit Log; Undo available).`,
+    `ทำความสะอาดอัตโนมัติสำเร็จ ${fixed} รายการ (บันทึกใน CLEANSING_LOG แล้ว สามารถโหลด Cleaned ZIP หรือกด Undo ได้)`,
+    `Safely cleaned ${fixed} formatting issue(s) (logged in CLEANSING_LOG; Cleaned ZIP & Undo ready).`,
   )
 }
 
@@ -104,32 +106,22 @@ async function handleDownloadZip() {
 <template>
   <div class="workspace">
     <WorkflowHeader
-      :title="tr('ตรวจสอบและทำความสะอาดข้อมูล', 'Validate & Safe Auto-Correction')"
+      :title="tr('ตรวจสอบคุณภาพและทำความสะอาดข้อมูล (กติกา 4.1–4.4)', 'Data Quality Audit & Safe Cleansing (Rules 4.1–4.4)')"
       :description="
         tr(
-          'ตรวจสอบความถูกต้องครบทั้ง 6 ตาราง แยกจุดที่ระบบแก้อัตโนมัติได้อย่างปลอดภัยออกจากจุดที่ต้องตรวจเอง พร้อมตารางแก้ไขสด Undo และ Audit Log',
-          'Real-time cross-table validation separating unambiguous auto-fixes from manual review, with inline editing, Undo stack, and cleansing audit log.',
+          'ตรวจความครบถ้วน คีย์ซ้ำ FK ข้ามไฟล์ และขอบเขตค่า อนุญาตให้ Auto-Fix เฉพาะตัดช่องว่างและลบแถวซ้ำทุกช่องตามกติกา 4.2 พร้อมบันทึก CLEANSING_LOG.csv',
+          'Validates all 7 tables, cross-file FKs, and feasibility. Auto-Fix strictly trims whitespace and deletes exact duplicates per Rule 4.2 with full CLEANSING_LOG.',
         )
       "
     >
-      <button
-        type="button"
-        class="btn-ghost"
-        :disabled="ws.undoStack.length === 0"
-        @click="handleUndo"
-      >
+      <button type="button" class="btn-ghost" :disabled="ws.undoStack.length === 0" @click="handleUndo">
         <Undo2 class="size-4" />
         <span>{{ tr(`ย้อนกลับ (${ws.undoStack.length})`, `Undo (${ws.undoStack.length})`) }}</span>
       </button>
 
-      <button
-        type="button"
-        class="btn-ghost"
-        :disabled="ws.loadedDatasetCount === 0"
-        @click="handleDownloadZip"
-      >
+      <button type="button" class="btn-ghost" :disabled="ws.loadedDatasetCount === 0" @click="handleDownloadZip">
         <Archive class="size-4" />
-        <span>{{ tr('โหลด Cleaned ZIP', 'Download Cleaned ZIP') }}</span>
+        <span>{{ tr('โหลด Cleaned ZIP + Log', 'Cleaned ZIP + Log') }}</span>
       </button>
 
       <button
@@ -152,78 +144,125 @@ async function handleDownloadZip() {
 
     <!-- Empty State -->
     <div v-if="ws.loadedDatasetCount === 0" class="empty-state">
-      <p class="text-base font-bold text-slate-800">
-        {{ tr('ยังไม่มีข้อมูลสำหรับตรวจสอบ', 'No datasets loaded yet') }}
-      </p>
+      <p class="text-base font-bold text-slate-800">{{ tr('ยังไม่มีข้อมูลสำหรับตรวจสอบ', 'No datasets loaded yet') }}</p>
       <p class="mt-1 text-sm text-slate-600">
-        {{ tr('กรุณานำเข้าไฟล์ CSV หรือโหลดชุดข้อมูลทดสอบ Auto-Fix ก่อน', 'Upload CSV files or load the dirty demo dataset to test Safe Auto-Fix.') }}
+        {{ tr('นำเข้า 7 ไฟล์ CSV (เช่น DATA_A) หรือโหลดชุดทดสอบ Clean เพื่อทดลองระบบ', 'Upload all 7 CSV files (e.g. DATA_A) or load a dirty test sample.') }}
       </p>
       <div class="mt-4 flex flex-wrap justify-center gap-2">
         <button type="button" class="btn-ghost" @click="router.push('/upload')">
-          {{ tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') }}
+          {{ tr('ไปหน้านำเข้า 7 ไฟล์', 'Go to Upload') }}
         </button>
-        <button type="button" class="btn" @click="ws.loadSampleData('dirty')">
+        <button
+          type="button"
+          class="btn"
+          @click="ws.loadSampleData('small', { withFormattingDefects: true })"
+        >
           <Sparkles class="size-4" />
-          <span>{{ tr('โหลดชุดทดสอบ Auto-Fix', 'Load Dirty Demo') }}</span>
+          <span>{{ tr('โหลดชุดทดสอบ Clean (มีช่องว่าง/แถวซ้ำ)', 'Load Dirty Test Sample') }}</span>
         </button>
       </div>
     </div>
 
     <template v-else>
-      <!-- Banner Feedback -->
       <div
         v-if="bannerMessage"
         class="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
       >
         <span>{{ bannerMessage }}</span>
-        <button
-          type="button"
-          class="cursor-pointer text-xs font-bold underline"
-          @click="bannerMessage = ''"
-        >
+        <button type="button" class="cursor-pointer text-xs font-bold underline" @click="bannerMessage = ''">
           {{ tr('ปิด', 'Dismiss') }}
         </button>
       </div>
 
-      <!-- Summary KPI Row -->
+      <!-- KPI Summary Row -->
       <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div class="metric">
-          <p class="text-xs font-semibold text-slate-500">{{ tr('พบทั้งหมด', 'Total Issues') }}</p>
-          <p
-            class="metric-value"
-            :class="ws.validationReport.totalCount === 0 ? 'text-primary-700' : 'text-amber-700'"
-          >
+          <p class="text-xs font-semibold text-slate-500">{{ tr('พบข้อผิดปกติรวม', 'Total Issues') }}</p>
+          <p class="metric-value" :class="ws.validationReport.totalCount === 0 ? 'text-primary-700' : 'text-amber-700'">
             {{ ws.validationReport.totalCount }}
           </p>
-        </div>
-        <div class="metric">
-          <p class="text-xs font-semibold text-slate-500">{{ tr('แก้ได้อัตโนมัติ (ปลอดภัย)', 'Safely Auto-Fixable') }}</p>
-          <p class="metric-value text-primary-700">{{ ws.validationReport.autoCount }}</p>
-        </div>
-        <div class="metric">
-          <p class="text-xs font-semibold text-slate-500">{{ tr('ต้องตรวจสอบเอง (ห้ามเดา)', 'Manual Review Only') }}</p>
-          <p
-            class="metric-value"
-            :class="ws.validationReport.manualCount > 0 ? 'text-red-600' : 'text-primary-700'"
-          >
-            {{ ws.validationReport.manualCount }}
+          <p class="mt-1 text-xs text-slate-500">
+            {{ tr(`กติกา 4.2: ${ws.validationReport.autoCount} • รายงาน: ${ws.validationReport.manualCount}`, `Rule 4.2: ${ws.validationReport.autoCount} • Report: ${ws.validationReport.manualCount}`) }}
           </p>
         </div>
+
         <div class="metric">
-          <p class="text-xs font-semibold text-slate-500">{{ tr('ประวัติการแก้ (Audit Log)', 'Cleansing Log') }}</p>
+          <p class="text-xs font-semibold text-slate-500">{{ tr('คาบเรียนที่จำเป็นรวม (ข้อ 4.4)', 'Required Periods (4.4)') }}</p>
+          <p class="metric-value text-primary-700">{{ summary.totalRequiredPeriods }}</p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ tr(`ทฤษฎี ${summary.totalTheoryPeriods} • ปฏิบัติ ${summary.totalPracticePeriods}`, `Theory ${summary.totalTheoryPeriods} • Practice ${summary.totalPracticePeriods}`) }}
+          </p>
+        </div>
+
+        <div class="metric">
+          <p class="text-xs font-semibold text-slate-500">{{ tr('คู่ลงทะเบียน / คาบว่างต่อสัปดาห์', 'Registrations / Usable Slots') }}</p>
+          <p class="metric-value text-primary-900">{{ summary.counts.register }}</p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ tr(`${summary.counts.usableSlots} คาบใช้ได้/สัปดาห์ (เว้นคาบ 5)`, `${summary.counts.usableSlots} usable slots/wk (excl. P5)`) }}
+          </p>
+        </div>
+
+        <div class="metric">
+          <p class="text-xs font-semibold text-slate-500">{{ tr('บันทึก CLEANSING_LOG', 'Audit Log Entries') }}</p>
           <p class="metric-value text-primary-900">{{ ws.cleansingLog.length }}</p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ tr('พร้อมส่งออกเป็น CLEANSING_LOG.csv', 'Exportable in cleaned-data.zip') }}
+          </p>
+        </div>
+      </section>
+
+      <!-- Section 4.4 Post-Clean Per-Group Required Periods Summary -->
+      <section class="card mt-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p class="section-label">{{ tr('สรุปจำนวนข้อมูลหลังทำความสะอาด (ข้อ 4.4)', 'POST-CLEAN SUMMARY & REQUIRED PERIODS (4.4)') }}</p>
+            <h2 class="mt-0.5 text-base font-bold">
+              {{
+                tr(
+                  `กลุ่มเรียน ${summary.counts.student_group} กลุ่ม • ครู ${summary.counts.teacher} คน • ห้อง ${summary.counts.room} ห้อง • คาบที่ต้องจัดรวม ${summary.totalRequiredPeriods} คาบ`,
+                  `${summary.counts.student_group} Groups • ${summary.counts.teacher} Teachers • ${summary.counts.room} Rooms • ${summary.totalRequiredPeriods} Total Required Periods`,
+                )
+              }}
+            </h2>
+          </div>
+          <button
+            type="button"
+            class="btn-ghost min-h-8 rounded-xl px-3 py-1 text-xs"
+            @click="showGroupSummary = !showGroupSummary"
+          >
+            {{ showGroupSummary ? tr('ซ่อนรายละเอียดรายกลุ่ม', 'Hide Group Breakdown') : tr('ดูจำนวนคาบรายกลุ่ม', 'Show Per-Group Periods') }}
+          </button>
+        </div>
+
+        <div v-if="showGroupSummary" class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            v-for="g in summary.perGroup"
+            :key="g.group_id"
+            class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-mono font-bold text-primary-700">{{ g.group_id }}</span>
+              <span class="status-chip bg-emerald-50 text-emerald-800">
+                {{ tr(`${g.requiredPeriods} คาบ`, `${g.requiredPeriods} periods`) }}
+              </span>
+            </div>
+            <p class="mt-1 truncate text-slate-700">{{ g.group_name }}</p>
+            <p class="text-[11px] text-slate-500">
+              {{ tr(`นักศึกษา ${g.student_count} คน`, `${g.student_count} students`) }}
+            </p>
+          </div>
         </div>
       </section>
 
       <!-- Issues Panel -->
       <section v-if="ws.validationReport.totalCount > 0" class="mt-5 grid gap-4 xl:grid-cols-2">
-        <!-- Safely Auto-Fixable List -->
+        <!-- Rule 4.2 Auto-Fixable -->
         <div class="card">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <p class="section-label">{{ tr('แก้ไขอัตโนมัติอย่างปลอดภัย', 'SAFELY AUTO-FIXABLE') }}</p>
+              <p class="section-label">{{ tr('แก้ไขอัตโนมัติได้ตามกติกาข้อ 4.2', 'RULE-4.2 SAFE AUTO-FIXABLE') }}</p>
               <h2 class="mt-0.5 text-base font-bold">
-                {{ tr(`รูปแบบที่ชัดเจน (${ws.validationReport.autoCount})`, `Unambiguous Fixes (${ws.validationReport.autoCount})`) }}
+                {{ tr(`ตัดช่องว่าง & ลบแถวซ้ำทุกช่อง (${ws.validationReport.autoCount})`, `Whitespace & Exact Duplicates (${ws.validationReport.autoCount})`) }}
               </h2>
             </div>
             <button
@@ -238,7 +277,7 @@ async function handleDownloadZip() {
           </div>
 
           <p v-if="ws.validationReport.autoCount === 0" class="mt-3 text-xs text-slate-500">
-            {{ tr('ไม่มีรายการที่ต้องแก้ไขอัตโนมัติแล้ว', 'No remaining auto-fixable issues.') }}
+            {{ tr('ไม่มีรายการช่องว่างหรือแถวซ้ำคงเหลือแล้ว', 'No remaining whitespace or exact duplicate issues.') }}
           </p>
 
           <ul v-else class="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
@@ -249,15 +288,15 @@ async function handleDownloadZip() {
             >
               <div class="min-w-0 text-xs">
                 <p class="font-bold text-slate-800">
-                  {{ tr(DATASET_SCHEMAS[issue.table].titleTh, DATASET_SCHEMAS[issue.table].titleEn) }}
+                  {{ DATASET_SCHEMAS[issue.table].fileName }}
                   • {{ tr(`แถว ${issue.row + 1}`, `Row ${issue.row + 1}`) }}
                   • <span class="font-mono">{{ issue.field }}</span>
                 </p>
                 <p class="mt-0.5 text-slate-600">{{ tr(issue.messageTh, issue.messageEn) }}</p>
                 <p v-if="issue.suggestedValue !== null" class="mt-1 font-mono text-[11px]">
-                  <span class="rounded bg-red-50 px-1.5 py-0.5 text-red-700 line-through">{{ issue.currentValue || '""' }}</span>
+                  <span class="rounded bg-red-50 px-1.5 py-0.5 text-red-700">"{{ issue.currentValue }}"</span>
                   →
-                  <span class="rounded bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800">{{ issue.suggestedValue }}</span>
+                  <span class="rounded bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800">"{{ issue.suggestedValue }}"</span>
                 </p>
               </div>
               <button
@@ -271,16 +310,16 @@ async function handleDownloadZip() {
           </ul>
         </div>
 
-        <!-- Manual Review List -->
+        <!-- Rule 4.3 Report / Manual Only -->
         <div class="card">
-          <p class="section-label text-amber-700">{{ tr('ต้องตรวจสอบด้วยตนเอง', 'MANUAL REVIEW ONLY') }}</p>
+          <p class="section-label text-amber-700">{{ tr('ห้ามเดาหรือปรับข้อเท็จจริง (กติกาข้อ 4.3)', 'MANUAL REVIEW / REPORT TO JUDGES (RULE 4.3)') }}</p>
           <h2 class="mt-0.5 text-base font-bold">
-            {{ tr(`จุดที่ระบบห้ามเดา (${ws.validationReport.manualCount})`, `Never Auto-Guessed (${ws.validationReport.manualCount})`) }}
+            {{ tr(`ข้อมูลขัดแย้ง / คีย์ไม่ครบ (${ws.validationReport.manualCount})`, `Factual Conflicts / Missing Values (${ws.validationReport.manualCount})`) }}
           </h2>
 
           <p v-if="ws.validationReport.manualCount === 0" class="mt-3 flex items-center gap-2 text-xs font-semibold text-primary-700">
             <CheckCircle2 class="size-4" />
-            <span>{{ tr('ไม่พบข้อผิดพลาดที่ต้องแก้ไขด้วยตนเอง', 'No manual review issues detected.') }}</span>
+            <span>{{ tr('ไม่พบข้อมูลขัดแย้งหรือค่าที่ขาดหาย', 'No factual conflicts or missing required values.') }}</span>
           </p>
 
           <ul v-else class="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
@@ -293,7 +332,7 @@ async function handleDownloadZip() {
                 <p class="flex items-center gap-1.5 font-bold text-slate-800">
                   <AlertTriangle class="size-3.5 shrink-0 text-amber-700" />
                   <span>
-                    {{ tr(DATASET_SCHEMAS[issue.table].titleTh, DATASET_SCHEMAS[issue.table].titleEn) }}
+                    {{ DATASET_SCHEMAS[issue.table].fileName }}
                     • {{ tr(`แถว ${issue.row + 1}`, `Row ${issue.row + 1}`) }}
                     • <span class="font-mono">{{ issue.field }}</span>
                   </span>
@@ -305,7 +344,7 @@ async function handleDownloadZip() {
                 class="btn-ghost min-h-8 shrink-0 rounded-lg px-2.5 py-1 text-xs"
                 @click="jumpToIssue(issue)"
               >
-                {{ tr('ไปที่ช่องนี้', 'Jump') }}
+                {{ tr('ไปที่แถวนี้', 'Jump') }}
               </button>
             </li>
           </ul>
@@ -318,25 +357,23 @@ async function handleDownloadZip() {
         class="card mt-5 flex flex-wrap items-center justify-between gap-3 border-emerald-200 bg-emerald-50/50"
       >
         <div class="flex items-center gap-3">
-          <div class="icon-tile !bg-white">
-            <CheckCircle2 class="size-5" />
-          </div>
+          <div class="icon-tile !bg-white"><CheckCircle2 class="size-5" /></div>
           <div>
             <p class="text-sm font-bold text-emerald-950">
-              {{ tr('ข้อมูลทั้ง 6 ตารางผ่านการตรวจสอบ 100% ไม่มีข้อผิดพลาด', 'All 6 datasets passed validation with 0 errors') }}
+              {{ tr('ข้อมูลทั้ง 7 ไฟล์สะอาดและผ่านการตรวจสอบครบ 100%', 'All 7 CSV datasets passed quality audit with 0 issues') }}
             </p>
             <p class="text-xs text-slate-600">
-              {{ tr('สามารถดาวน์โหลด Cleaned ZIP หรือไปขั้นตั้งค่าและจัดตารางเรียนได้เลย', 'Download Cleaned ZIP or continue to Configure & Generate.') }}
+              {{ tr(`พร้อมประมวลผลจัดตาราง ${summary.totalRequiredPeriods} คาบตามเงื่อนไข H1–H10 และเงื่อนไขพิเศษที่จับสลาก`, `Ready to schedule ${summary.totalRequiredPeriods} periods under H1–H10 and drawn A–E constraints.`) }}
             </p>
           </div>
         </div>
         <button type="button" class="btn" @click="router.push('/generate')">
-          <span>{{ tr('ไปหน้าจัดตารางเรียน', 'Go to Generate') }}</span>
+          <span>{{ tr('ไปหน้าตั้งค่าและจัดตาราง AI', 'Go to AI Generate') }}</span>
           <ArrowRight class="size-4" />
         </button>
       </section>
 
-      <!-- Inline Editable Dataset Table -->
+      <!-- Inline Editable 7-Table Inspector -->
       <section class="card mt-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap gap-1.5">
@@ -344,7 +381,7 @@ async function handleDownloadZip() {
               v-for="key in DATASET_ORDER"
               :key="key"
               type="button"
-              class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
               :class="
                 activeTab === key
                   ? 'border-primary-700 bg-primary-700 text-white'
@@ -352,7 +389,7 @@ async function handleDownloadZip() {
               "
               @click="activeTab = key"
             >
-              <span>{{ tr(DATASET_SCHEMAS[key].titleTh, DATASET_SCHEMAS[key].titleEn) }}</span>
+              <span class="font-mono">{{ DATASET_SCHEMAS[key].fileName }}</span>
               <span
                 v-if="(ws.validationReport.byTable[key]?.length || 0) > 0"
                 class="rounded-full px-1.5 py-0.5 text-[10px] font-bold"
@@ -363,50 +400,40 @@ async function handleDownloadZip() {
             </button>
           </div>
 
-          <button
-            type="button"
-            class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
-            @click="ws.addEmptyRow(activeTab)"
-          >
+          <button type="button" class="btn-ghost min-h-8 rounded-xl px-3 py-1 text-xs" @click="ws.addEmptyRow(activeTab)">
             <Plus class="size-3.5" />
             <span>{{ tr('เพิ่มแถว', 'Add Row') }}</span>
           </button>
         </div>
 
-        <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+        <div class="mt-4 max-h-[420px] overflow-auto rounded-xl border border-slate-200">
           <table class="w-full border-collapse text-left text-xs font-table">
-            <thead class="bg-slate-50 text-slate-600">
+            <thead class="sticky top-0 bg-slate-50 text-slate-600">
               <tr>
-                <th class="w-12 border-b border-slate-200 px-3 py-2.5 font-semibold">#</th>
-                <th
-                  v-for="col in activeSchema.columns"
-                  :key="col"
-                  class="border-b border-slate-200 px-3 py-2.5 font-semibold"
-                >
+                <th class="w-12 border-b border-slate-200 px-3 py-2 font-semibold">#</th>
+                <th v-for="col in activeSchema.columns" :key="col" class="border-b border-slate-200 px-3 py-2 font-semibold">
                   <div>{{ col }}</div>
                   <div class="font-sans text-[10px] font-normal text-slate-500">
                     {{ tr(activeSchema.columnLabels[col].th, activeSchema.columnLabels[col].en) }}
                   </div>
                 </th>
-                <th class="w-12 border-b border-slate-200 px-3 py-2.5 text-right font-semibold">
-                  {{ tr('ลบ', 'Del') }}
-                </th>
+                <th class="w-12 border-b border-slate-200 px-3 py-2 text-right font-semibold">{{ tr('ลบ', 'Del') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
               <tr v-if="activeRows.length === 0">
                 <td :colspan="activeSchema.columns.length + 2" class="px-4 py-8 text-center text-slate-500">
-                  {{ tr('ยังไม่มีข้อมูลในตารางนี้', 'No rows in this table yet.') }}
+                  {{ tr('ยังไม่มีข้อมูลในไฟล์นี้', 'No rows in this dataset yet.') }}
                 </td>
               </tr>
               <tr v-for="(row, rIdx) in activeRows" :key="rIdx" class="hover:bg-slate-50/70">
-                <td class="px-3 py-2 font-mono text-slate-400">{{ rIdx + 1 }}</td>
-                <td v-for="col in activeSchema.columns" :key="col" class="px-2 py-1.5">
+                <td class="px-3 py-1.5 font-mono text-slate-400">{{ rIdx + 1 }}</td>
+                <td v-for="col in activeSchema.columns" :key="col" class="px-2 py-1">
                   <input
                     type="text"
                     :value="row[col]"
                     :aria-label="`${activeTab} row ${rIdx + 1} ${col}`"
-                    class="w-full min-w-[92px] rounded-lg border px-2 py-1.5 text-xs transition-colors"
+                    class="w-full min-w-[92px] rounded-lg border px-2 py-1 text-xs transition-colors"
                     :class="[
                       getCellIssue(rIdx, col)
                         ? getCellIssue(rIdx, col).category === 'auto'
@@ -428,10 +455,10 @@ async function handleDownloadZip() {
                     @change="ws.updateCell(activeTab, rIdx, col, $event.target.value)"
                   />
                 </td>
-                <td class="px-2 py-1.5 text-right">
+                <td class="px-2 py-1 text-right">
                   <button
                     type="button"
-                    class="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    class="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
                     :aria-label="tr(`ลบแถวที่ ${rIdx + 1}`, `Delete row ${rIdx + 1}`)"
                     @click="handleDeleteRow(rIdx)"
                   >
@@ -444,34 +471,30 @@ async function handleDownloadZip() {
         </div>
       </section>
 
-      <!-- Cleansing Audit Log Toggle -->
+      <!-- Cleansing Audit Log -->
       <section class="card mt-5">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5">
             <History class="size-4 text-primary-700" />
             <h2 class="text-sm font-bold">
-              {{ tr(`บันทึกการทำความสะอาดข้อมูล (CLEANSING_LOG • ${ws.cleansingLog.length} รายการ)`, `Cleansing Audit Log (${ws.cleansingLog.length} entries)`) }}
+              {{ tr(`บันทึกการแก้ไขข้อมูล (CLEANSING_LOG.csv • ${ws.cleansingLog.length} รายการ)`, `Cleansing Audit Log (${ws.cleansingLog.length} entries)`) }}
             </h2>
           </div>
-          <button
-            type="button"
-            class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
-            @click="showAuditLog = !showAuditLog"
-          >
+          <button type="button" class="btn-ghost min-h-8 rounded-xl px-3 py-1 text-xs" @click="showAuditLog = !showAuditLog">
             {{ showAuditLog ? tr('ซ่อนบันทึก', 'Hide Log') : tr('แสดงบันทึก', 'Show Log') }}
           </button>
         </div>
 
-        <div v-if="showAuditLog" class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+        <div v-if="showAuditLog" class="mt-3 overflow-x-auto rounded-xl border border-slate-200">
           <table class="w-full border-collapse text-left text-xs font-table">
             <thead class="bg-slate-50 text-slate-600">
               <tr>
                 <th class="border-b border-slate-200 px-3 py-2">{{ tr('แหล่งที่มา', 'Source') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('ตาราง', 'Table') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('แถว/คอลัมน์', 'Row / Field') }}</th>
+                <th class="border-b border-slate-200 px-3 py-2">{{ tr('ไฟล์', 'File') }}</th>
+                <th class="border-b border-slate-200 px-3 py-2">{{ tr('แถว / คอลัมน์', 'Row / Field') }}</th>
                 <th class="border-b border-slate-200 px-3 py-2">{{ tr('เดิม', 'Before') }}</th>
                 <th class="border-b border-slate-200 px-3 py-2">{{ tr('ใหม่', 'After') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('เหตุผล', 'Reason') }}</th>
+                <th class="border-b border-slate-200 px-3 py-2">{{ tr('รหัส', 'Reason') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
@@ -482,7 +505,7 @@ async function handleDownloadZip() {
               </tr>
               <tr v-for="(entry, idx) in [...ws.cleansingLog].reverse()" :key="idx">
                 <td class="px-3 py-2 font-mono">{{ entry.source }}</td>
-                <td class="px-3 py-2 font-mono">{{ entry.table }}</td>
+                <td class="px-3 py-2 font-mono">{{ entry.table }}.csv</td>
                 <td class="px-3 py-2 font-mono">#{{ entry.row }} • {{ entry.field }}</td>
                 <td class="max-w-[200px] truncate px-3 py-2 text-red-700">{{ entry.before }}</td>
                 <td class="max-w-[200px] truncate px-3 py-2 font-semibold text-emerald-700">{{ entry.after }}</td>
@@ -499,27 +522,17 @@ async function handleDownloadZip() {
           <p class="text-sm font-bold text-slate-800">
             {{
               ws.isReadyToGenerate
-                ? tr('ข้อมูลสมบูรณ์พร้อมจัดตารางเรียนแล้ว', 'Data is clean and ready for scheduling')
-                : tr('กรุณาแก้ไขรายการที่เหลือให้ครบก่อนจัดตาราง', 'Resolve remaining validation issues before generating')
+                ? tr('ข้อมูลครบ 7 ไฟล์และสะอาดพร้อมจัดตารางแล้ว', 'All 7 files are clean and ready for AI scheduling')
+                : tr('กรุณาแก้รายการที่เหลือให้เรียบร้อยก่อนจัดตาราง', 'Resolve remaining validation items before scheduling')
             }}
           </p>
           <p class="text-xs text-slate-600">
-            {{
-              tr(
-                `ตารางครบ ${ws.loadedDatasetCount}/${DATASET_ORDER.length} • คงเหลือปัญหา ${ws.validationReport.totalCount} รายการ`,
-                `Datasets ${ws.loadedDatasetCount}/${DATASET_ORDER.length} • Remaining issues: ${ws.validationReport.totalCount}`,
-              )
-            }}
+            {{ tr(`นำเข้าครบ ${ws.loadedDatasetCount}/${DATASET_ORDER.length} ไฟล์ • คงเหลือปัญหา ${ws.validationReport.totalCount} รายการ`, `Files ${ws.loadedDatasetCount}/${DATASET_ORDER.length} • Remaining issues: ${ws.validationReport.totalCount}`) }}
           </p>
         </div>
 
-        <button
-          type="button"
-          class="btn"
-          :disabled="!ws.isReadyToGenerate"
-          @click="router.push('/generate')"
-        >
-          <span>{{ tr('ถัดไป: ตั้งค่าและประมวลผล', 'Next: Configure & Generate') }}</span>
+        <button type="button" class="btn" :disabled="!ws.isReadyToGenerate" @click="router.push('/generate')">
+          <span>{{ tr('ถัดไป: ตั้งค่า A–E และประมวลผล AI', 'Next: Special Rules A–E & AI Solver') }}</span>
           <ArrowRight class="size-4" />
         </button>
       </div>

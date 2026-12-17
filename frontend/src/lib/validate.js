@@ -1,191 +1,21 @@
 import { DATASET_ORDER, DATASET_SCHEMAS, DAY_ORDER } from './schemas.js'
 
-const THAI_DIGIT_MAP = {
-  '๐': '0',
-  '๑': '1',
-  '๒': '2',
-  '๓': '3',
-  '๔': '4',
-  '๕': '5',
-  '๖': '6',
-  '๗': '7',
-  '๘': '8',
-  '๙': '9',
-}
-
-const SPELLED_NUMBER_MAP = {
-  zero: '0',
-  one: '1',
-  two: '2',
-  three: '3',
-  four: '4',
-  five: '5',
-  six: '6',
-  seven: '7',
-  eight: '8',
-  nine: '9',
-  ten: '10',
-  ศูนย์: '0',
-  หนึ่ง: '1',
-  สอง: '2',
-  สาม: '3',
-  สี่: '4',
-  ห้า: '5',
-  หก: '6',
-  เจ็ด: '7',
-  แปด: '8',
-  เก้า: '9',
-  สิบ: '10',
-}
-
-const DAY_ALIAS_MAP = {
-  mon: 'Mon',
-  monday: 'Mon',
-  จันทร์: 'Mon',
-  วันจันทร์: 'Mon',
-  'จ.': 'Mon',
-  tue: 'Tue',
-  tues: 'Tue',
-  tuesday: 'Tue',
-  อังคาร: 'Tue',
-  วันอังคาร: 'Tue',
-  'อ.': 'Tue',
-  wed: 'Wed',
-  wednesday: 'Wed',
-  พุธ: 'Wed',
-  วันพุธ: 'Wed',
-  'พ.': 'Wed',
-  thu: 'Thu',
-  thur: 'Thu',
-  thurs: 'Thu',
-  thursday: 'Thu',
-  พฤหัสบดี: 'Thu',
-  วันพฤหัสบดี: 'Thu',
-  พฤหัส: 'Thu',
-  'พฤ.': 'Thu',
-  fri: 'Fri',
-  friday: 'Fri',
-  ศุกร์: 'Fri',
-  วันศุกร์: 'Fri',
-  'ศ.': 'Fri',
-}
-
-const ROLE_ALIAS_MAP = {
-  teacher: 'Teacher',
-  instructor: 'Teacher',
-  lecturer: 'Teacher',
-  ครู: 'Teacher',
-  ครูผู้สอน: 'Teacher',
-  อาจารย์: 'Teacher',
-  ผู้สอน: 'Teacher',
-  leader: 'Leader',
-  head: 'Leader',
-  chair: 'Leader',
-  หัวหน้า: 'Leader',
-  หัวหน้าแผนก: 'Leader',
-}
-
-const ROOM_TYPE_ALIAS_MAP = {
-  theory: 'Theory',
-  lecture: 'Theory',
-  classroom: 'Theory',
-  ทฤษฎี: 'Theory',
-  ห้องบรรยาย: 'Theory',
-  ห้องเรียนปกติ: 'Theory',
-  lab: 'Lab',
-  laboratory: 'Lab',
-  practice: 'Lab',
-  computer: 'Lab',
-  ปฏิบัติ: 'Lab',
-  ปฏิบัติการ: 'Lab',
-  ห้องปฏิบัติการ: 'Lab',
-}
-
-function replaceThaiDigits(str) {
-  return String(str ?? '').replace(/[๐-๙]/g, (d) => THAI_DIGIT_MAP[d] ?? d)
-}
-
-function normalizeIdKey(str) {
-  return String(str ?? '')
-    .trim()
-    .toUpperCase()
-    .replace(/[\s_]+/g, '-')
-}
-
 function isCompletelyBlankRow(row, columns) {
   return columns.every((col) => String(row?.[col] ?? '').trim() === '')
 }
 
-function rowSignature(row, columns) {
+function trimmedRowSignature(row, columns) {
   return columns.map((col) => String(row?.[col] ?? '').trim()).join('\u001F')
 }
 
-/**
- * Try to parse an unambiguous integer suggestion from Thai digits, trailing units,
- * .0 decimals, or spelled-out digits. Never guesses negative or non-numeric garbage.
- */
-function suggestCleanInteger(raw, { min = 0, max = 9999 } = {}) {
-  const original = String(raw ?? '').trim()
-  if (!original) return null
-
-  const lower = original.toLowerCase()
-  if (SPELLED_NUMBER_MAP[lower] !== undefined) {
-    const val = Number(SPELLED_NUMBER_MAP[lower])
-    if (val >= min && val <= max) return String(val)
-    return null
-  }
-
-  let candidate = replaceThaiDigits(original).trim()
-  // Remove unambiguous trailing units such as คน, ที่นั่ง, คาบ, ชม., hrs, students, seats
-  candidate = candidate
-    .replace(/\s*(คน|ที่นั่ง|คาบ|ชม\.?|ชั่วโมง|students?|seats?|hrs?|hours?|periods?)$/i, '')
-    .trim()
-
-  if (/^\d+\.0+$/.test(candidate)) {
-    candidate = candidate.split('.')[0]
-  }
-
-  if (/^\d+$/.test(candidate)) {
-    const val = Number(candidate)
-    if (val >= min && val <= max && candidate !== original) {
-      return String(val)
-    }
-  }
-  return null
-}
-
-/**
- * Normalize unambiguous time strings like "8.00 น.", "8:0", "09:00:00", "13.30" -> "HH:MM".
- */
-function suggestCleanTime(raw) {
-  const original = String(raw ?? '').trim()
-  if (!original) return null
-  if (/^([01]\d|2[0-3]):[0-5]\d$/.test(original)) return null
-
-  const cleaned = replaceThaiDigits(original)
-    .replace(/\s*(น\.?|นาฬิกา)$/i, '')
-    .trim()
-
-  const match = cleaned.match(/^(\d{1,2})[:.](\d{1,2})(?::(\d{2}))?$/)
-  if (!match) return null
-
-  const hh = Number(match[1])
-  const mm = Number(match[2])
-  const ss = match[3] !== undefined ? Number(match[3]) : 0
-  if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null
-
-  const formatted = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
-  return formatted !== original ? formatted : null
-}
-
-function isValidStrictInteger(raw, { min = 0, max = 9999 } = {}) {
-  const str = String(raw ?? '').trim()
-  if (!/^\d+$/.test(str)) return false
-  const n = Number(str)
+function isStrictInt(raw, { min = 0, max = 99999 } = {}) {
+  const s = String(raw ?? '').trim()
+  if (!/^\d+$/.test(s)) return false
+  const n = Number(s)
   return n >= min && n <= max
 }
 
-function isValidStrictTime(raw) {
+function isStrictTime(raw) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw ?? '').trim())
 }
 
@@ -209,7 +39,7 @@ function makeIssue({
     currentValue: String(currentValue ?? ''),
     code,
     category, // 'auto' | 'manual'
-    fixType, // 'pk' | 'cell' | 'delete_row' | null
+    fixType, // 'trim' | 'delete_row' | null
     suggestedValue,
     messageTh,
     messageEn,
@@ -217,8 +47,102 @@ function makeIssue({
 }
 
 /**
- * Validate all 6 datasets in real time.
- * Strictly separates safely auto-fixable issues from manual-review issues.
+ * Compute post-clean dataset summary & exact required periods from register.csv × (theory + practice)
+ * per AI60-FINAL Section 4.4.
+ */
+export function computeDatasetSummary(datasets) {
+  const teachers = datasets.teacher || []
+  const rooms = datasets.room || []
+  const groups = datasets.student_group || []
+  const teaches = datasets.teach || []
+  const timeslots = datasets.timeslot || []
+  const registers = datasets.register || []
+  const subjects = datasets.subject || []
+
+  const subjectById = new Map(subjects.map((s) => [String(s.subject_id ?? '').trim(), s]))
+  const groupById = new Map(groups.map((g) => [String(g.group_id ?? '').trim(), g]))
+
+  const usableSlots = timeslots.filter((ts) => {
+    const day = String(ts.day ?? '').trim()
+    const p = Number(String(ts.period ?? '').trim())
+    return DAY_ORDER.includes(day) && Number.isFinite(p) && p >= 1 && p <= 10 && p !== 5
+  })
+
+  const uniqueRegPairs = new Set()
+  let totalRequiredPeriods = 0
+  let totalTheoryPeriods = 0
+  let totalPracticePeriods = 0
+  const groupPeriods = new Map()
+
+  for (const r of registers) {
+    const gid = String(r.group_id ?? '').trim()
+    const sid = String(r.subject_id ?? '').trim()
+    if (!gid || !sid) continue
+    const key = `${gid}::${sid}`
+    if (uniqueRegPairs.has(key)) continue
+    uniqueRegPairs.add(key)
+
+    const subj = subjectById.get(sid)
+    if (!subj) continue
+    const th = Math.max(0, Number(String(subj.theory ?? '').trim()) || 0)
+    const pr = Math.max(0, Number(String(subj.practice ?? '').trim()) || 0)
+    const tot = th + pr
+    totalTheoryPeriods += th
+    totalPracticePeriods += pr
+    totalRequiredPeriods += tot
+    groupPeriods.set(gid, (groupPeriods.get(gid) || 0) + tot)
+  }
+
+  const perGroup = groups
+    .map((g) => {
+      const gid = String(g.group_id ?? '').trim()
+      return {
+        group_id: gid,
+        group_name: String(g.group_name ?? '').trim(),
+        student_count: Number(String(g.student_count ?? '').trim()) || 0,
+        requiredPeriods: groupPeriods.get(gid) || 0,
+      }
+    })
+    .filter((g) => g.group_id)
+    .sort((a, b) => a.group_id.localeCompare(b.group_id))
+
+  const theoryRooms = rooms.filter((r) => String(r.room_type ?? '').trim() === 'Theory').length
+  const labRooms = rooms.filter((r) => String(r.room_type ?? '').trim() === 'Lab').length
+  const leaderCount = teachers.filter((t) => String(t.role ?? '').trim() === 'Leader').length
+  const maxRoomCapacity = rooms.reduce((acc, r) => Math.max(acc, Number(String(r.capacity ?? '').trim()) || 0), 0)
+  const maxGroupSize = groups.reduce((acc, g) => Math.max(acc, Number(String(g.student_count ?? '').trim()) || 0), 0)
+
+  return {
+    counts: {
+      teacher: teachers.length,
+      leaders: leaderCount,
+      room: rooms.length,
+      theoryRooms,
+      labRooms,
+      student_group: groups.length,
+      teach: teaches.length,
+      timeslot: timeslots.length,
+      usableSlots: usableSlots.length,
+      register: uniqueRegPairs.size,
+      subject: subjects.length,
+    },
+    totalRequiredPeriods,
+    totalTheoryPeriods,
+    totalPracticePeriods,
+    totalTeacherCapacity: teachers.length * 26,
+    totalRoomSlotCapacity: rooms.length * usableSlots.length,
+    maxRoomCapacity,
+    maxGroupSize,
+    groupCountWithOver40: perGroup.filter((g) => g.requiredPeriods > 40).length,
+    perGroup,
+    hasGroups: groupById.size > 0,
+  }
+}
+
+/**
+ * Validate all 7 AI60-FINAL CSV tables strictly following Competition Rules 4.1–4.4.
+ * ONLY leading/trailing whitespace trimming, blank rows, and exact duplicates (after trim)
+ * are marked auto-fixable. Every factual error/missing value/conflict remains Manual/Report-only.
  */
 export function validateDatasets(datasets) {
   const issues = []
@@ -230,26 +154,21 @@ export function validateDatasets(datasets) {
     byTable[issue.table].push(issue)
   }
 
-  // Collect exact child references from teach.csv to detect safe PK casing/separator fixes
-  const teachRows = datasets.teach || []
-  const childRefs = {
-    student_group: new Set(teachRows.map((r) => String(r.group_id ?? '').trim()).filter(Boolean)),
-    subject: new Set(teachRows.map((r) => String(r.subject_id ?? '').trim()).filter(Boolean)),
-    teacher: new Set(teachRows.map((r) => String(r.teacher_id ?? '').trim()).filter(Boolean)),
-  }
-
-  // Pass 1: Blank rows, exact duplicates, primary key uniqueness, and per-table field checks
   const pkSets = {}
+  const trimmedByTable = {}
 
+  // Pass 1: Whitespace detection, blank rows, exact duplicates (after trim), PKs, field formats
   for (const key of DATASET_ORDER) {
     const schema = DATASET_SCHEMAS[key]
     const rows = datasets[key] || []
     const seenExact = new Map()
     const seenPk = new Map()
+    const seenComposite = new Map()
     pkSets[key] = new Set()
+    trimmedByTable[key] = []
 
     rows.forEach((row, rowIndex) => {
-      // 1a. Completely blank row -> safely auto-deletable
+      // 1a. Blank row -> safely auto-deletable
       if (isCompletelyBlankRow(row, schema.columns)) {
         push(
           makeIssue({
@@ -261,38 +180,62 @@ export function validateDatasets(datasets) {
             category: 'auto',
             fixType: 'delete_row',
             messageTh: `แถวที่ ${rowIndex + 1} เป็นแถวว่างทั้งหมด สามารถลบออกอัตโนมัติได้`,
-            messageEn: `Row ${rowIndex + 1} is completely blank and can be safely deleted.`,
+            messageEn: `Row ${rowIndex + 1} is completely blank and can be safely removed.`,
           }),
         )
         return
       }
 
-      // 1b. Exact duplicate row (100% identical across all columns) -> safely auto-deletable
-      const sig = rowSignature(row, schema.columns)
+      // 1b. Leading/trailing whitespace in any cell -> safely auto-fixable per Rule 4.2
+      const trimmedRow = {}
+      for (const col of schema.columns) {
+        const rawVal = String(row?.[col] ?? '')
+        const cleanVal = rawVal.trim()
+        trimmedRow[col] = cleanVal
+        if (rawVal !== cleanVal) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: col,
+              currentValue: rawVal,
+              code: 'TRIM_WHITESPACE',
+              category: 'auto',
+              fixType: 'trim',
+              suggestedValue: cleanVal,
+              messageTh: `พบช่องว่างหน้า/หลังในคอลัมน์ ${col} ("${rawVal}") — อนุญาตให้ตัดช่องว่างอัตโนมัติตามกติกาข้อ 4.2`,
+              messageEn: `Leading/trailing whitespace in ${col} ("${rawVal}") — safely trimmable per Rule 4.2.`,
+            }),
+          )
+        }
+      }
+      trimmedByTable[key].push({ rowIndex, row: trimmedRow })
+
+      // 1c. Exact duplicate row (identical across all columns after trim) -> safely auto-deletable per Rule 4.2
+      const sig = trimmedRowSignature(trimmedRow, schema.columns)
       if (seenExact.has(sig)) {
-        const firstRow = seenExact.get(sig)
+        const firstIdx = seenExact.get(sig)
         push(
           makeIssue({
             table: key,
             row: rowIndex,
             field: schema.primaryKey || schema.columns[0],
-            currentValue: row[schema.primaryKey || schema.columns[0]],
+            currentValue: trimmedRow[schema.primaryKey || schema.columns[0]],
             code: 'EXACT_DUPLICATE_ROW',
             category: 'auto',
             fixType: 'delete_row',
-            messageTh: `แถวที่ ${rowIndex + 1} ซ้ำกับแถวที่ ${firstRow + 1} ทุกคอลัมน์ สามารถลบออกอัตโนมัติได้`,
-            messageEn: `Row ${rowIndex + 1} is an exact duplicate of row ${firstRow + 1} and can be safely deleted.`,
+            messageTh: `แถวที่ ${rowIndex + 1} ซ้ำกับแถวที่ ${firstIdx + 1} ทุกช่องหลังตัดช่องว่าง — ลบแถวซ้ำอัตโนมัติได้ตามกติกาข้อ 4.2`,
+            messageEn: `Row ${rowIndex + 1} duplicates row ${firstIdx + 1} identically after trim — safely removable per Rule 4.2.`,
           }),
         )
         return
       }
       seenExact.set(sig, rowIndex)
 
-      // 1c. Primary Key check & safe PK typo matching child references
+      // 1d. Primary key / composite key checks
       if (schema.primaryKey) {
         const pkField = schema.primaryKey
-        const pkVal = String(row[pkField] ?? '').trim()
-
+        const pkVal = trimmedRow[pkField]
         if (!pkVal) {
           push(
             makeIssue({
@@ -302,545 +245,435 @@ export function validateDatasets(datasets) {
               currentValue: pkVal,
               code: 'MISSING_PK',
               category: 'manual',
-              messageTh: `แถวที่ ${rowIndex + 1} ไม่มีค่ารหัสหลัก (${pkField}) กรุณากรอกด้วยตนเอง`,
-              messageEn: `Row ${rowIndex + 1} is missing primary key (${pkField}). Manual entry required.`,
+              messageTh: `แถวที่ ${rowIndex + 1} ขาดรหัสหลัก (${pkField}) — ห้ามเดาค่าตามกติกาข้อ 4.3`,
+              messageEn: `Row ${rowIndex + 1} is missing primary key (${pkField}) — never auto-guessed (Rule 4.3).`,
             }),
           )
-        } else {
-          // Check safe PK casing/separator fix against child references (never downgrade uppercase child ref to lowercase parent)
-          if (childRefs[key]) {
-            const normPk = normalizeIdKey(pkVal)
-            const matchingChildRefs = [...childRefs[key]].filter(
-              (ref) => ref !== pkVal && normalizeIdKey(ref) === normPk,
-            )
-            if (matchingChildRefs.length === 1) {
-              const target = matchingChildRefs[0]
-              const wouldDowngradeCase = pkVal === pkVal.toUpperCase() && target !== target.toUpperCase()
-              if (!wouldDowngradeCase) {
-                push(
-                  makeIssue({
-                    table: key,
-                    row: rowIndex,
-                    field: pkField,
-                    currentValue: pkVal,
-                    code: 'PK_FORMAT_TYPO',
-                    category: 'auto',
-                    fixType: 'pk',
-                    suggestedValue: target,
-                    messageTh: `รหัสหลัก "${pkVal}" รูปแบบ/ตัวพิมพ์ไม่ตรงกับตารางอ้างอิง แก้เป็น "${target}" ได้อัตโนมัติ`,
-                    messageEn: `Primary key "${pkVal}" casing/separator differs from child references; safe fix to "${target}".`,
-                  }),
-                )
-              }
-            }
-          }
-
-          if (seenPk.has(pkVal)) {
-            const prevIdx = seenPk.get(pkVal)
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: pkField,
-                currentValue: pkVal,
-                code: 'CONFLICTING_DUPLICATE_PK',
-                category: 'manual',
-                messageTh: `รหัส "${pkVal}" ซ้ำกับแถวที่ ${prevIdx + 1} แต่ข้อมูลคอลัมน์อื่นขัดแย้งกัน ห้ามเดาอัตโนมัติ`,
-                messageEn: `Duplicate key "${pkVal}" (conflicts with row ${prevIdx + 1}) with differing fields. Manual review required.`,
-              }),
-            )
-          } else {
-            seenPk.set(pkVal, rowIndex)
-            pkSets[key].add(pkVal)
-          }
-        }
-      }
-
-      // 1d. Table-specific field validation
-      if (key === 'student_group') {
-        if (!String(row.group_name ?? '').trim()) {
+        } else if (seenPk.has(pkVal)) {
           push(
             makeIssue({
               table: key,
               row: rowIndex,
-              field: 'group_name',
-              currentValue: row.group_name,
-              code: 'REQUIRED_EMPTY',
+              field: pkField,
+              currentValue: pkVal,
+              code: 'CONFLICTING_DUPLICATE_PK',
               category: 'manual',
-              messageTh: `แถวที่ ${rowIndex + 1} ยังไม่ได้ระบุชื่อกลุ่มเรียน`,
-              messageEn: `Row ${rowIndex + 1} is missing group name.`,
+              messageTh: `รหัสหลัก "${pkVal}" ซ้ำกับแถวที่ ${seenPk.get(pkVal) + 1} แต่ข้อมูลอื่นต่างกัน — ห้ามแก้เดา ต้องรายงานกรรมการ`,
+              messageEn: `Duplicate key "${pkVal}" conflicts with row ${seenPk.get(pkVal) + 1} — report to judges.`,
             }),
           )
-        }
-        if (!isValidStrictInteger(row.student_count, { min: 1, max: 200 })) {
-          const suggested = suggestCleanInteger(row.student_count, { min: 1, max: 200 })
-          if (suggested) {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'student_count',
-                currentValue: row.student_count,
-                code: 'CLEANABLE_INT',
-                category: 'auto',
-                fixType: 'cell',
-                suggestedValue: suggested,
-                messageTh: `จำนวนนักเรียน "${row.student_count}" มีหน่วยหรือรูปแบบตัวเลขพิเศษ แก้เป็น "${suggested}" ได้`,
-                messageEn: `Student count "${row.student_count}" can be safely normalized to "${suggested}".`,
-              }),
-            )
-          } else {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'student_count',
-                currentValue: row.student_count,
-                code: 'INVALID_INT',
-                category: 'manual',
-                messageTh: `จำนวนนักเรียน "${row.student_count}" ไม่ถูกต้อง (ต้องเป็นจำนวนเต็ม 1–200)`,
-                messageEn: `Student count "${row.student_count}" is invalid (must be integer 1–200).`,
-              }),
-            )
-          }
+        } else {
+          seenPk.set(pkVal, rowIndex)
+          pkSets[key].add(pkVal)
         }
       }
 
+      if (schema.compositeKey) {
+        const compKey = schema.compositeKey.map((c) => trimmedRow[c]).join('::')
+        if (seenComposite.has(compKey)) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: schema.compositeKey[0],
+              currentValue: compKey,
+              code: 'DUPLICATE_COMPOSITE_KEY',
+              category: 'manual',
+              messageTh: `คู่คีย์ "${compKey}" ซ้ำกันในแถวที่ ${rowIndex + 1}`,
+              messageEn: `Duplicate composite pair "${compKey}" at row ${rowIndex + 1}.`,
+            }),
+          )
+        } else {
+          seenComposite.set(compKey, rowIndex)
+        }
+      }
+
+      // 1e. Per-table value & range validation (NEVER auto-guessed per Rule 4.3)
       if (key === 'teacher') {
-        if (!String(row.teacher_name ?? '').trim()) {
+        if (!trimmedRow.teacher_name) {
           push(
             makeIssue({
               table: key,
               row: rowIndex,
               field: 'teacher_name',
-              currentValue: row.teacher_name,
+              currentValue: trimmedRow.teacher_name,
               code: 'REQUIRED_EMPTY',
               category: 'manual',
-              messageTh: `แถวที่ ${rowIndex + 1} ยังไม่ได้ระบุชื่ออาจารย์`,
-              messageEn: `Row ${rowIndex + 1} is missing teacher name.`,
+              messageTh: `แถวที่ ${rowIndex + 1} ไม่มีชื่อครู (teacher_name)`,
+              messageEn: `Row ${rowIndex + 1} is missing teacher_name.`,
             }),
           )
         }
-        const roleVal = String(row.role ?? '').trim()
-        if (roleVal !== 'Teacher' && roleVal !== 'Leader') {
-          const mapped = ROLE_ALIAS_MAP[roleVal.toLowerCase()]
-          if (mapped) {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'role',
-                currentValue: roleVal,
-                code: 'ENUM_ALIAS',
-                category: 'auto',
-                fixType: 'cell',
-                suggestedValue: mapped,
-                messageTh: `ตำแหน่ง "${roleVal}" แปลงเป็นมาตรฐาน "${mapped}" ได้อัตโนมัติ`,
-                messageEn: `Role "${roleVal}" can be safely normalized to "${mapped}".`,
-              }),
-            )
-          } else {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'role',
-                currentValue: roleVal,
-                code: 'INVALID_ENUM',
-                category: 'manual',
-                messageTh: `ตำแหน่ง "${roleVal}" ต้องเป็น Teacher หรือ Leader`,
-                messageEn: `Role "${roleVal}" must be either Teacher or Leader.`,
-              }),
-            )
-          }
+        if (trimmedRow.role !== 'Teacher' && trimmedRow.role !== 'Leader') {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'role',
+              currentValue: trimmedRow.role,
+              code: 'INVALID_ENUM',
+              category: 'manual',
+              messageTh: `ตำแหน่ง "${trimmedRow.role}" ต้องเป็น Teacher หรือ Leader เท่านั้น`,
+              messageEn: `Role "${trimmedRow.role}" must be Teacher or Leader.`,
+            }),
+          )
         }
       }
 
       if (key === 'room') {
-        if (!String(row.room_name ?? '').trim()) {
+        if (!trimmedRow.room_name) {
           push(
             makeIssue({
               table: key,
               row: rowIndex,
               field: 'room_name',
-              currentValue: row.room_name,
+              currentValue: trimmedRow.room_name,
               code: 'REQUIRED_EMPTY',
               category: 'manual',
-              messageTh: `แถวที่ ${rowIndex + 1} ยังไม่ได้ระบุชื่อห้อง`,
-              messageEn: `Row ${rowIndex + 1} is missing room name.`,
+              messageTh: `แถวที่ ${rowIndex + 1} ไม่มีชื่อห้อง (room_name)`,
+              messageEn: `Row ${rowIndex + 1} is missing room_name.`,
             }),
           )
         }
-        const rtVal = String(row.room_type ?? '').trim()
-        if (rtVal !== 'Theory' && rtVal !== 'Lab') {
-          const mapped = ROOM_TYPE_ALIAS_MAP[rtVal.toLowerCase()]
-          if (mapped) {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'room_type',
-                currentValue: rtVal,
-                code: 'ENUM_ALIAS',
-                category: 'auto',
-                fixType: 'cell',
-                suggestedValue: mapped,
-                messageTh: `ประเภทห้อง "${rtVal}" แปลงเป็น "${mapped}" ได้อัตโนมัติ`,
-                messageEn: `Room type "${rtVal}" can be safely normalized to "${mapped}".`,
-              }),
-            )
-          } else {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'room_type',
-                currentValue: rtVal,
-                code: 'INVALID_ENUM',
-                category: 'manual',
-                messageTh: `ประเภทห้อง "${rtVal}" ต้องเป็น Theory หรือ Lab`,
-                messageEn: `Room type "${rtVal}" must be either Theory or Lab.`,
-              }),
-            )
-          }
+        if (trimmedRow.room_type !== 'Theory' && trimmedRow.room_type !== 'Lab') {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'room_type',
+              currentValue: trimmedRow.room_type,
+              code: 'INVALID_ENUM',
+              category: 'manual',
+              messageTh: `ประเภทห้อง "${trimmedRow.room_type}" ต้องเป็น Theory หรือ Lab`,
+              messageEn: `Room type "${trimmedRow.room_type}" must be Theory or Lab.`,
+            }),
+          )
         }
-        if (!isValidStrictInteger(row.capacity, { min: 1, max: 500 })) {
-          const suggested = suggestCleanInteger(row.capacity, { min: 1, max: 500 })
-          if (suggested) {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'capacity',
-                currentValue: row.capacity,
-                code: 'CLEANABLE_INT',
-                category: 'auto',
-                fixType: 'cell',
-                suggestedValue: suggested,
-                messageTh: `ความจุห้อง "${row.capacity}" แปลงเป็น "${suggested}" ได้อัตโนมัติ`,
-                messageEn: `Room capacity "${row.capacity}" can be safely normalized to "${suggested}".`,
-              }),
-            )
-          } else {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'capacity',
-                currentValue: row.capacity,
-                code: 'INVALID_INT',
-                category: 'manual',
-                messageTh: `ความจุห้อง "${row.capacity}" ไม่ถูกต้อง (ต้องเป็นจำนวนเต็ม 1–500)`,
-                messageEn: `Room capacity "${row.capacity}" is invalid (must be integer 1–500).`,
-              }),
-            )
-          }
+        if (!isStrictInt(trimmedRow.capacity, { min: 1, max: 1000 })) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'capacity',
+              currentValue: trimmedRow.capacity,
+              code: 'INVALID_INT',
+              category: 'manual',
+              messageTh: `ความจุห้อง "${trimmedRow.capacity}" ต้องเป็นจำนวนเต็มบวก`,
+              messageEn: `Capacity "${trimmedRow.capacity}" must be a positive integer.`,
+            }),
+          )
+        }
+      }
+
+      if (key === 'student_group') {
+        if (!trimmedRow.group_name) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'group_name',
+              currentValue: trimmedRow.group_name,
+              code: 'REQUIRED_EMPTY',
+              category: 'manual',
+              messageTh: `แถวที่ ${rowIndex + 1} ไม่มีชื่อกลุ่มเรียน`,
+              messageEn: `Row ${rowIndex + 1} is missing group_name.`,
+            }),
+          )
+        }
+        if (!isStrictInt(trimmedRow.student_count, { min: 1, max: 500 })) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'student_count',
+              currentValue: trimmedRow.student_count,
+              code: 'INVALID_INT',
+              category: 'manual',
+              messageTh: `จำนวนนักศึกษา "${trimmedRow.student_count}" ต้องเป็นจำนวนเต็มบวก`,
+              messageEn: `Student count "${trimmedRow.student_count}" must be a positive integer.`,
+            }),
+          )
+        }
+        if (!trimmedRow.advisor) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'advisor',
+              currentValue: trimmedRow.advisor,
+              code: 'REQUIRED_EMPTY',
+              category: 'manual',
+              messageTh: `แถวที่ ${rowIndex + 1} ไม่ได้ระบุรหัสครูที่ปรึกษา (advisor)`,
+              messageEn: `Row ${rowIndex + 1} is missing advisor teacher_id.`,
+            }),
+          )
         }
       }
 
       if (key === 'subject') {
-        if (!String(row.subject_name ?? '').trim()) {
+        if (!trimmedRow.subject_name) {
           push(
             makeIssue({
               table: key,
               row: rowIndex,
               field: 'subject_name',
-              currentValue: row.subject_name,
+              currentValue: trimmedRow.subject_name,
               code: 'REQUIRED_EMPTY',
               category: 'manual',
-              messageTh: `แถวที่ ${rowIndex + 1} ยังไม่ได้ระบุชื่อรายวิชา`,
-              messageEn: `Row ${rowIndex + 1} is missing subject name.`,
+              messageTh: `แถวที่ ${rowIndex + 1} ไม่มีชื่อรายวิชา`,
+              messageEn: `Row ${rowIndex + 1} is missing subject_name.`,
             }),
           )
         }
-        for (const hrField of ['theory_hours', 'practice_hours']) {
-          if (!isValidStrictInteger(row[hrField], { min: 0, max: 20 })) {
-            const suggested = suggestCleanInteger(row[hrField], { min: 0, max: 20 })
-            if (suggested) {
-              push(
-                makeIssue({
-                  table: key,
-                  row: rowIndex,
-                  field: hrField,
-                  currentValue: row[hrField],
-                  code: 'CLEANABLE_INT',
-                  category: 'auto',
-                  fixType: 'cell',
-                  suggestedValue: suggested,
-                  messageTh: `จำนวนคาบ (${hrField}) "${row[hrField]}" แปลงเป็น "${suggested}" ได้อัตโนมัติ`,
-                  messageEn: `Hours (${hrField}) "${row[hrField]}" can be safely normalized to "${suggested}".`,
-                }),
-              )
-            } else {
-              push(
-                makeIssue({
-                  table: key,
-                  row: rowIndex,
-                  field: hrField,
-                  currentValue: row[hrField],
-                  code: 'INVALID_INT',
-                  category: 'manual',
-                  messageTh: `จำนวนคาบ (${hrField}) "${row[hrField]}" ต้องเป็นจำนวนเต็ม 0–20`,
-                  messageEn: `Hours (${hrField}) "${row[hrField]}" must be an integer between 0 and 20.`,
-                }),
-              )
-            }
+        for (const numCol of ['theory', 'practice', 'credit']) {
+          if (!isStrictInt(trimmedRow[numCol], { min: 0, max: 20 })) {
+            push(
+              makeIssue({
+                table: key,
+                row: rowIndex,
+                field: numCol,
+                currentValue: trimmedRow[numCol],
+                code: 'INVALID_INT',
+                category: 'manual',
+                messageTh: `คอลัมน์ ${numCol} ("${trimmedRow[numCol]}") ต้องเป็นจำนวนเต็มไม่ติดลบ`,
+                messageEn: `Field ${numCol} ("${trimmedRow[numCol]}") must be a non-negative integer.`,
+              }),
+            )
           }
         }
-        const tH = Number(row.theory_hours)
-        const pH = Number(row.practice_hours)
-        if (isValidStrictInteger(row.theory_hours, { min: 0, max: 20 }) && isValidStrictInteger(row.practice_hours, { min: 0, max: 20 }) && tH + pH <= 0) {
+        if (
+          isStrictInt(trimmedRow.theory, { min: 0, max: 20 }) &&
+          isStrictInt(trimmedRow.practice, { min: 0, max: 20 }) &&
+          Number(trimmedRow.theory) + Number(trimmedRow.practice) <= 0
+        ) {
           push(
             makeIssue({
               table: key,
               row: rowIndex,
-              field: 'theory_hours',
+              field: 'theory',
               currentValue: '0',
-              code: 'ZERO_TOTAL_HOURS',
+              code: 'ZERO_TOTAL_PERIODS',
               category: 'manual',
-              messageTh: `รายวิชา "${row.subject_id}" มีคาบรวมทฤษฎี+ปฏิบัติเป็น 0 คาบ`,
-              messageEn: `Subject "${row.subject_id}" has 0 total theory + practice hours.`,
+              messageTh: `รายวิชา ${trimmedRow.subject_id} มีจำนวนคาบ theory + practice เท่ากับ 0`,
+              messageEn: `Subject ${trimmedRow.subject_id} has 0 total theory + practice periods.`,
             }),
           )
-        }
-        const rtVal = String(row.room_type ?? '').trim()
-        if (rtVal !== 'Theory' && rtVal !== 'Lab') {
-          const mapped = ROOM_TYPE_ALIAS_MAP[rtVal.toLowerCase()]
-          if (mapped) {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'room_type',
-                currentValue: rtVal,
-                code: 'ENUM_ALIAS',
-                category: 'auto',
-                fixType: 'cell',
-                suggestedValue: mapped,
-                messageTh: `ประเภทห้อง "${rtVal}" แปลงเป็น "${mapped}" ได้อัตโนมัติ`,
-                messageEn: `Room type "${rtVal}" can be safely normalized to "${mapped}".`,
-              }),
-            )
-          } else {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'room_type',
-                currentValue: rtVal,
-                code: 'INVALID_ENUM',
-                category: 'manual',
-                messageTh: `ประเภทห้อง "${rtVal}" ต้องเป็น Theory หรือ Lab`,
-                messageEn: `Room type "${rtVal}" must be Theory or Lab.`,
-              }),
-            )
-          }
         }
       }
 
       if (key === 'timeslot') {
-        const dayVal = String(row.day ?? '').trim()
-        if (!DAY_ORDER.includes(dayVal)) {
-          const mapped = DAY_ALIAS_MAP[dayVal.toLowerCase()]
-          if (mapped) {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'day',
-                currentValue: dayVal,
-                code: 'ENUM_ALIAS',
-                category: 'auto',
-                fixType: 'cell',
-                suggestedValue: mapped,
-                messageTh: `ชื่อวัน "${dayVal}" แปลงเป็น "${mapped}" ได้อัตโนมัติ`,
-                messageEn: `Day "${dayVal}" can be safely normalized to "${mapped}".`,
-              }),
-            )
-          } else {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'day',
-                currentValue: dayVal,
-                code: 'INVALID_DAY',
-                category: 'manual',
-                messageTh: `วัน "${dayVal}" ไม่ถูกต้อง (รองรับ Mon–Fri)`,
-                messageEn: `Day "${dayVal}" is invalid (expected Mon–Fri).`,
-              }),
-            )
-          }
+        if (!DAY_ORDER.includes(trimmedRow.day)) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'day',
+              currentValue: trimmedRow.day,
+              code: 'INVALID_DAY',
+              category: 'manual',
+              messageTh: `วัน "${trimmedRow.day}" ต้องเป็น Mon, Tue, Wed, Thu หรือ Fri`,
+              messageEn: `Day "${trimmedRow.day}" must be Mon–Fri.`,
+            }),
+          )
         }
-        if (!isValidStrictInteger(row.period, { min: 1, max: 14 })) {
-          const suggested = suggestCleanInteger(row.period, { min: 1, max: 14 })
-          if (suggested) {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'period',
-                currentValue: row.period,
-                code: 'CLEANABLE_INT',
-                category: 'auto',
-                fixType: 'cell',
-                suggestedValue: suggested,
-                messageTh: `คาบที่ "${row.period}" แปลงเป็น "${suggested}" ได้อัตโนมัติ`,
-                messageEn: `Period "${row.period}" can be safely normalized to "${suggested}".`,
-              }),
-            )
-          } else {
-            push(
-              makeIssue({
-                table: key,
-                row: rowIndex,
-                field: 'period',
-                currentValue: row.period,
-                code: 'INVALID_PERIOD',
-                category: 'manual',
-                messageTh: `คาบที่ "${row.period}" ไม่ถูกต้อง (ต้องเป็นเลข 1–14)`,
-                messageEn: `Period "${row.period}" is invalid (must be 1–14).`,
-              }),
-            )
-          }
+        if (!isStrictInt(trimmedRow.period, { min: 1, max: 10 })) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: 'period',
+              currentValue: trimmedRow.period,
+              code: 'INVALID_PERIOD',
+              category: 'manual',
+              messageTh: `คาบที่ "${trimmedRow.period}" ต้องเป็นเลข 1–10`,
+              messageEn: `Period "${trimmedRow.period}" must be an integer 1–10.`,
+            }),
+          )
         }
-        for (const timeField of ['start', 'end']) {
-          const tVal = String(row[timeField] ?? '').trim()
-          if (!isValidStrictTime(tVal)) {
-            const suggested = suggestCleanTime(tVal)
-            if (suggested) {
-              push(
-                makeIssue({
-                  table: key,
-                  row: rowIndex,
-                  field: timeField,
-                  currentValue: tVal,
-                  code: 'CLEANABLE_TIME',
-                  category: 'auto',
-                  fixType: 'cell',
-                  suggestedValue: suggested,
-                  messageTh: `เวลา (${timeField}) "${tVal}" ปรับรูปแบบเป็น "${suggested}" ได้อัตโนมัติ`,
-                  messageEn: `Time (${timeField}) "${tVal}" can be safely normalized to "${suggested}".`,
-                }),
-              )
-            } else {
-              push(
-                makeIssue({
-                  table: key,
-                  row: rowIndex,
-                  field: timeField,
-                  currentValue: tVal,
-                  code: 'INVALID_TIME',
-                  category: 'manual',
-                  messageTh: `เวลา (${timeField}) "${tVal}" ต้องอยู่ในรูปแบบ HH:MM`,
-                  messageEn: `Time (${timeField}) "${tVal}" must be in HH:MM format.`,
-                }),
-              )
-            }
+        for (const tField of ['start', 'end']) {
+          if (!isStrictTime(trimmedRow[tField])) {
+            push(
+              makeIssue({
+                table: key,
+                row: rowIndex,
+                field: tField,
+                currentValue: trimmedRow[tField],
+                code: 'INVALID_TIME',
+                category: 'manual',
+                messageTh: `เวลา (${tField}) "${trimmedRow[tField]}" ต้องอยู่ในรูปแบบ HH:MM`,
+                messageEn: `Time (${tField}) "${trimmedRow[tField]}" must be HH:MM.`,
+              }),
+            )
           }
         }
       }
     })
   }
 
-  // Pass 2: Foreign-key integrity in teach.csv (never invent/guess non-existent IDs!)
-  const groupHours = new Map()
-  const teacherHours = new Map()
-  const subjectById = new Map((datasets.subject || []).map((s) => [String(s.subject_id ?? '').trim(), s]))
-  const availableSlotsCount = (datasets.timeslot || []).length
-
-  ;(datasets.teach || []).forEach((row, rowIndex) => {
-    if (isCompletelyBlankRow(row, DATASET_SCHEMAS.teach.columns)) return
-
-    const gid = String(row.group_id ?? '').trim()
-    const sid = String(row.subject_id ?? '').trim()
-    const tid = String(row.teacher_id ?? '').trim()
-
-    if (!gid || !pkSets.student_group.has(gid)) {
+  // Check duplicate (day, period) pairs in timeslot.csv
+  const seenDayPeriod = new Map()
+  for (const { rowIndex, row } of trimmedByTable.timeslot) {
+    if (!row.day || !row.period) continue
+    const dp = `${row.day}:${row.period}`
+    if (seenDayPeriod.has(dp)) {
       push(
         makeIssue({
-          table: 'teach',
+          table: 'timeslot',
           row: rowIndex,
-          field: 'group_id',
-          currentValue: gid,
+          field: 'period',
+          currentValue: dp,
+          code: 'DUPLICATE_DAY_PERIOD',
+          category: 'manual',
+          messageTh: `วันและคาบ ${dp} ซ้ำกับแถวที่ ${seenDayPeriod.get(dp) + 1}`,
+          messageEn: `Duplicate day-period slot ${dp} (conflicts with row ${seenDayPeriod.get(dp) + 1}).`,
+        }),
+      )
+    } else {
+      seenDayPeriod.set(dp, rowIndex)
+    }
+  }
+
+  // Pass 2: Cross-file Foreign Key Checks (strictly using trimmed values)
+  // student_group.advisor -> teacher.teacher_id
+  for (const { rowIndex, row } of trimmedByTable.student_group) {
+    if (row.advisor && !pkSets.teacher.has(row.advisor)) {
+      push(
+        makeIssue({
+          table: 'student_group',
+          row: rowIndex,
+          field: 'advisor',
+          currentValue: row.advisor,
           code: 'MISSING_FK',
           category: 'manual',
-          messageTh: `ไม่พบรหัสกลุ่มเรียน "${gid}" ในตารางกลุ่มเรียน (ห้ามเดารหัสอัตโนมัติ)`,
-          messageEn: `Group ID "${gid}" does not exist in Student Groups table (never auto-guessed).`,
+          messageTh: `รหัสครูที่ปรึกษา "${row.advisor}" ไม่พบใน teacher.csv`,
+          messageEn: `Advisor "${row.advisor}" does not exist in teacher.csv.`,
         }),
       )
     }
+  }
 
-    if (!sid || !pkSets.subject.has(sid)) {
-      push(
-        makeIssue({
-          table: 'teach',
-          row: rowIndex,
-          field: 'subject_id',
-          currentValue: sid,
-          code: 'MISSING_FK',
-          category: 'manual',
-          messageTh: `ไม่พบรหัสวิชา "${sid}" ในตารางรายวิชา (ห้ามเดารหัสอัตโนมัติ)`,
-          messageEn: `Subject ID "${sid}" does not exist in Subjects table (never auto-guessed).`,
-        }),
-      )
-    }
-
-    if (!tid || !pkSets.teacher.has(tid)) {
+  // teach.teacher_id -> teacher, teach.subject_id -> subject
+  const teachEligibleBySubject = new Map()
+  for (const { rowIndex, row } of trimmedByTable.teach) {
+    if (!row.teacher_id || !pkSets.teacher.has(row.teacher_id)) {
       push(
         makeIssue({
           table: 'teach',
           row: rowIndex,
           field: 'teacher_id',
-          currentValue: tid,
+          currentValue: row.teacher_id,
           code: 'MISSING_FK',
           category: 'manual',
-          messageTh: `ไม่พบรหัสอาจารย์ "${tid}" ในตารางอาจารย์ (ห้ามเดารหัสอัตโนมัติ)`,
-          messageEn: `Teacher ID "${tid}" does not exist in Teachers table (never auto-guessed).`,
+          messageTh: `รหัสครู "${row.teacher_id}" ใน teach.csv ไม่พบใน teacher.csv`,
+          messageEn: `Teacher ID "${row.teacher_id}" in teach.csv not found in teacher.csv.`,
         }),
       )
     }
-
-    const subj = subjectById.get(sid)
-    if (subj) {
-      const hrs = (Number(subj.theory_hours) || 0) + (Number(subj.practice_hours) || 0)
-      if (gid) groupHours.set(gid, (groupHours.get(gid) || 0) + hrs)
-      if (tid) teacherHours.set(tid, (teacherHours.get(tid) || 0) + hrs)
+    if (!row.subject_id || !pkSets.subject.has(row.subject_id)) {
+      push(
+        makeIssue({
+          table: 'teach',
+          row: rowIndex,
+          field: 'subject_id',
+          currentValue: row.subject_id,
+          code: 'MISSING_FK',
+          category: 'manual',
+          messageTh: `รหัสวิชา "${row.subject_id}" ใน teach.csv ไม่พบใน subject.csv`,
+          messageEn: `Subject ID "${row.subject_id}" in teach.csv not found in subject.csv.`,
+        }),
+      )
     }
-  })
+    if (row.teacher_id && row.subject_id) {
+      if (!teachEligibleBySubject.has(row.subject_id)) teachEligibleBySubject.set(row.subject_id, new Set())
+      teachEligibleBySubject.get(row.subject_id).add(row.teacher_id)
+    }
+  }
 
-  // Pass 3: Domain feasibility checks (workload exceeding available slots)
-  if (availableSlotsCount > 0) {
-    for (const [gid, hrs] of groupHours.entries()) {
-      if (hrs > availableSlotsCount) {
-        const rIdx = (datasets.student_group || []).findIndex((g) => g.group_id === gid)
+  // register.group_id -> student_group, register.subject_id -> subject, plus teacher eligibility check
+  for (const { rowIndex, row } of trimmedByTable.register) {
+    if (!row.group_id || !pkSets.student_group.has(row.group_id)) {
+      push(
+        makeIssue({
+          table: 'register',
+          row: rowIndex,
+          field: 'group_id',
+          currentValue: row.group_id,
+          code: 'MISSING_FK',
+          category: 'manual',
+          messageTh: `รหัสกลุ่ม "${row.group_id}" ใน register.csv ไม่พบใน student_group.csv`,
+          messageEn: `Group ID "${row.group_id}" in register.csv not found in student_group.csv.`,
+        }),
+      )
+    }
+    if (!row.subject_id || !pkSets.subject.has(row.subject_id)) {
+      push(
+        makeIssue({
+          table: 'register',
+          row: rowIndex,
+          field: 'subject_id',
+          currentValue: row.subject_id,
+          code: 'MISSING_FK',
+          category: 'manual',
+          messageTh: `รหัสวิชา "${row.subject_id}" ใน register.csv ไม่พบใน subject.csv`,
+          messageEn: `Subject ID "${row.subject_id}" in register.csv not found in subject.csv.`,
+        }),
+      )
+    } else if (
+      trimmedByTable.teach.length > 0 &&
+      (!teachEligibleBySubject.has(row.subject_id) || teachEligibleBySubject.get(row.subject_id).size === 0)
+    ) {
+      push(
+        makeIssue({
+          table: 'register',
+          row: rowIndex,
+          field: 'subject_id',
+          currentValue: row.subject_id,
+          code: 'NO_ELIGIBLE_TEACHER',
+          category: 'manual',
+          messageTh: `รายวิชา "${row.subject_id}" ที่ลงทะเบียนไม่มีครูที่มีสิทธิ์สอนใน teach.csv`,
+          messageEn: `Registered subject "${row.subject_id}" has no eligible teacher in teach.csv.`,
+        }),
+      )
+    }
+  }
+
+  // Pass 3: Domain Feasibility Pre-Checks (Report-Only, Never Auto-Modified)
+  const summary = computeDatasetSummary(datasets)
+  if (summary.counts.room > 0) {
+    for (const { rowIndex, row } of trimmedByTable.student_group) {
+      const cnt = Number(row.student_count)
+      if (Number.isFinite(cnt) && cnt > summary.maxRoomCapacity) {
         push(
           makeIssue({
             table: 'student_group',
-            row: Math.max(0, rIdx),
-            field: 'group_id',
-            currentValue: gid,
-            code: 'FEASIBILITY_OVERLOAD',
+            row: rowIndex,
+            field: 'student_count',
+            currentValue: row.student_count,
+            code: 'EXCEEDS_MAX_ROOM_CAPACITY',
             category: 'manual',
-            messageTh: `กลุ่มเรียน ${gid} มีคาบเรียนรวม ${hrs} คาบ เกินจำนวนคาบทั้งหมดที่มี (${availableSlotsCount} คาบ)`,
-            messageEn: `Group ${gid} requires ${hrs} periods, exceeding total available slots (${availableSlotsCount}).`,
+            messageTh: `กลุ่ม ${row.group_id} มีนักศึกษา ${cnt} คน มากกว่าความจุห้องใหญ่ที่สุด (${summary.maxRoomCapacity} ที่นั่ง)`,
+            messageEn: `Group ${row.group_id} (${cnt} students) exceeds maximum room capacity (${summary.maxRoomCapacity}).`,
           }),
         )
       }
     }
-    for (const [tid, hrs] of teacherHours.entries()) {
-      if (hrs > availableSlotsCount) {
-        const rIdx = (datasets.teacher || []).findIndex((t) => t.teacher_id === tid)
+  }
+
+  if (summary.counts.usableSlots > 0) {
+    for (const grp of summary.perGroup) {
+      const cap = Math.min(summary.counts.usableSlots, 40) // H3: max 8 periods/day × 5 days = 40
+      if (grp.requiredPeriods > cap) {
+        const found = trimmedByTable.student_group.find((x) => x.row.group_id === grp.group_id)
         push(
           makeIssue({
-            table: 'teacher',
-            row: Math.max(0, rIdx),
-            field: 'teacher_id',
-            currentValue: tid,
-            code: 'FEASIBILITY_OVERLOAD',
+            table: 'student_group',
+            row: found ? found.rowIndex : 0,
+            field: 'group_id',
+            currentValue: grp.group_id,
+            code: 'FEASIBILITY_GROUP_OVERLOAD',
             category: 'manual',
-            messageTh: `อาจารย์ ${tid} มีภาระสอนรวม ${hrs} คาบ เกินจำนวนคาบทั้งหมดที่มี (${availableSlotsCount} คาบ)`,
-            messageEn: `Teacher ${tid} is assigned ${hrs} periods, exceeding total available slots (${availableSlotsCount}).`,
+            messageTh: `กลุ่ม ${grp.group_id} ลงทะเบียนรวม ${grp.requiredPeriods} คาบ เกินเพดานที่เป็นไปได้ (${cap} คาบ/สัปดาห์)`,
+            messageEn: `Group ${grp.group_id} requires ${grp.requiredPeriods} periods, exceeding feasible weekly limit (${cap}).`,
           }),
         )
       }
@@ -858,5 +691,6 @@ export function validateDatasets(datasets) {
     totalCount: issues.length,
     autoCount: autoIssues.length,
     manualCount: manualIssues.length,
+    summary,
   }
 }

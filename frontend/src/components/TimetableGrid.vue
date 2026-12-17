@@ -25,7 +25,6 @@ const ws = useWorkspaceStore()
 const gridRootRef = ref(null)
 const selectedEntry = ref(null)
 
-// In edit mode, disable cell merging so every individual period slot can be moved cleanly
 const effectiveMerge = computed(() => props.mergeAdjacent && !props.editMode)
 
 const matrix = computed(() =>
@@ -53,6 +52,7 @@ function matchesFilter(entry) {
   if (props.activeFilter === 'practice') return entry.sessionType === 'Practice'
   if (props.activeFilter === 'morning') return entry.period <= 4
   if (props.activeFilter === 'afternoon') return entry.period >= 6
+  if (props.activeFilter === 'special') return entry.subject_id === 'HR01' || entry.subject_id === 'ACT01'
   if (props.activeFilter === 'moved') return Boolean(entry.manuallyMoved)
   return true
 }
@@ -81,6 +81,7 @@ function handleCellClick(day, period, entry) {
       day,
       period,
       roomId: check.roomId,
+      timeslotId: check.timeslotId,
     })
     selectedEntry.value = null
   } else if (entry) {
@@ -102,6 +103,7 @@ function handleDrop(day, period) {
       day,
       period,
       roomId: check.roomId,
+      timeslotId: check.timeslotId,
     })
   }
   selectedEntry.value = null
@@ -135,15 +137,15 @@ defineExpose({ gridRootRef, cancelSelection })
       </div>
       <div class="text-right text-xs text-slate-500">
         <span v-if="ws.scheduleResult" class="font-mono font-semibold">
-          Seed #{{ ws.scheduleResult.seed }}
+          Seed #{{ ws.scheduleResult.seed }} • [{{ (ws.scheduleResult.specialRules || []).join('+') || 'H1–H10' }}]
         </span>
-        <span class="ml-2">
+        <span class="ml-2 font-semibold">
           {{ tr(`รวม ${entries.length} คาบ/สัปดาห์`, `Total ${entries.length} periods/week`) }}
         </span>
       </div>
     </div>
 
-    <!-- Interactive Edit Hint Bar -->
+    <!-- Interactive Move Mode Hint -->
     <div
       v-if="editMode && !capturingPng"
       class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900"
@@ -151,15 +153,10 @@ defineExpose({ gridRootRef, cancelSelection })
       <div class="flex items-center gap-2">
         <Move class="size-4 shrink-0 text-primary-700" />
         <span v-if="!selectedEntry">
-          {{ tr('โหมดย้ายคาบเปิดอยู่: คลิกหรือลากวิชาที่ต้องการย้าย เพื่อดูช่องที่ว่าง (สีเขียว) และช่องที่ชน (สีแดง)', 'Move Mode active: Click or drag any lesson to inspect valid (emerald) vs blocked (red) slots.') }}
+          {{ tr('โหมดย้ายคาบ (ตรวจสดตาม H2–H9 และ A–E): คลิกหรือลากวิชาเพื่อดูช่องว่างสีเขียวและช่องชนสีแดง', 'Move Mode (live H2–H9 & A–E checks): Click or drag any lesson to highlight valid (emerald) vs blocked (red) slots.') }}
         </span>
         <span v-else class="font-semibold">
-          {{
-            tr(
-              `กำลังย้าย: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — คลิกช่องสีเขียวเพื่อวาง`,
-              `Moving: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — Click any green slot to drop`,
-            )
-          }}
+          {{ tr(`กำลังย้าย: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — คลิกช่องสีเขียวเพื่อวาง`, `Moving: ${selectedEntry.subject_id} ${selectedEntry.subject_name} — Click a green slot to drop`) }}
         </span>
       </div>
       <button
@@ -172,18 +169,19 @@ defineExpose({ gridRootRef, cancelSelection })
       </button>
     </div>
 
-    <!-- Matrix Table -->
+    <!-- 10-Period Matrix Table -->
     <div class="overflow-x-auto">
-      <table class="w-full min-w-[780px] border-collapse font-table text-xs">
+      <table class="w-full min-w-[960px] border-collapse font-table text-xs">
         <thead>
           <tr class="bg-slate-50 text-slate-700">
-            <th class="w-24 border border-slate-200 px-2.5 py-2.5 text-left font-bold">
+            <th class="w-22 border border-slate-200 px-2 py-2.5 text-left font-bold">
               {{ tr('วัน / คาบ', 'Day / Period') }}
             </th>
             <th
               v-for="p in matrix.periods"
               :key="p.period"
-              class="border border-slate-200 px-2 py-2 text-center font-bold"
+              class="border border-slate-200 px-1.5 py-2 text-center font-bold"
+              :class="p.period === 5 ? 'bg-slate-100/80' : ''"
             >
               <div>{{ tr(`คาบ ${p.period}`, `P${p.period}`) }}</div>
               <div class="text-[10px] font-normal text-slate-500">
@@ -202,9 +200,9 @@ defineExpose({ gridRootRef, cancelSelection })
               v-for="cell in row.cells"
               :key="`${row.day}-${cell.period}`"
               :colspan="cell.colspan"
-              class="h-22 border border-slate-200 p-1.5 align-top transition-colors"
+              class="h-22 border border-slate-200 p-1 align-top transition-colors"
               :class="[
-                ws.rules.lunchBreak && cell.period === 5 && !cell.entry ? 'bg-slate-50/80' : '',
+                cell.period === 5 && !cell.entry ? 'bg-slate-50/90' : '',
                 editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid
                   ? 'cursor-pointer !bg-emerald-100/75 ring-2 ring-inset ring-emerald-500'
                   : '',
@@ -224,11 +222,10 @@ defineExpose({ gridRootRef, cancelSelection })
               @dragover.prevent
               @drop.prevent="handleDrop(row.day, cell.period)"
             >
-              <!-- Lesson Card -->
               <div
                 v-if="cell.entry"
                 :draggable="editMode"
-                class="lesson-chip flex h-full flex-col justify-between rounded-lg border p-2 transition-all"
+                class="lesson-chip flex h-full flex-col justify-between rounded-lg border p-1.5 transition-all"
                 :class="[
                   formalMode || capturingPng
                     ? 'border-slate-700 bg-white text-slate-950'
@@ -241,12 +238,12 @@ defineExpose({ gridRootRef, cancelSelection })
                 @dragstart="handleDragStart(cell.entry)"
               >
                 <div class="flex items-start justify-between gap-1">
-                  <span class="font-mono text-[11px] font-bold leading-tight">
+                  <span class="font-mono text-[10px] font-bold leading-tight">
                     {{ cell.entry.subject_id }}
                   </span>
                   <div class="flex items-center gap-0.5">
                     <Lock v-if="cell.entry.isPinned" class="size-3 opacity-75" />
-                    <GripVertical v-if="editMode && !capturingPng" class="size-3.5 opacity-60" />
+                    <GripVertical v-if="editMode && !capturingPng" class="size-3 opacity-60" />
                   </div>
                 </div>
 
@@ -254,10 +251,10 @@ defineExpose({ gridRootRef, cancelSelection })
                   {{ cell.entry.subject_name }}
                 </p>
 
-                <div class="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px] opacity-85">
-                  <span v-if="mode === 'group'" class="truncate">{{ cell.entry.teacher_name }}</span>
+                <div class="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] opacity-85">
+                  <span v-if="mode === 'group'" class="truncate">{{ cell.entry.teacher_id }}</span>
                   <span v-else-if="mode === 'teacher'" class="truncate">{{ cell.entry.group_id }}</span>
-                  <span v-else class="truncate">{{ cell.entry.group_id }} • {{ cell.entry.teacher_name }}</span>
+                  <span v-else class="truncate">{{ cell.entry.group_id }} • {{ cell.entry.teacher_id }}</span>
 
                   <span class="font-mono font-bold">
                     {{ mode === 'room' ? cell.entry.sessionType : cell.entry.room_id }}
@@ -265,22 +262,15 @@ defineExpose({ gridRootRef, cancelSelection })
                 </div>
               </div>
 
-              <!-- Empty Lunch or Valid Slot Marker -->
-              <div
-                v-else
-                class="flex h-full flex-col items-center justify-center text-center text-[10px]"
-              >
+              <div v-else class="flex h-full flex-col items-center justify-center text-center text-[10px]">
                 <span
                   v-if="editMode && selectedEntry && getSlotEval(row.day, cell.period)?.valid"
                   class="font-bold text-emerald-800"
                 >
-                  {{ tr('วางที่นี่ได้', 'Drop here') }}
+                  {{ tr('วางได้', 'Valid') }}
                 </span>
-                <span
-                  v-else-if="ws.rules.lunchBreak && cell.period === 5"
-                  class="text-slate-400"
-                >
-                  {{ tr('พักกลางวัน', 'Lunch') }}
+                <span v-else-if="cell.period === 5" class="text-slate-400">
+                  {{ tr('พักเที่ยง', 'Lunch') }}
                 </span>
               </div>
             </td>

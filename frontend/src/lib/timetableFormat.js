@@ -1,5 +1,5 @@
-import { DAY_ORDER } from './schemas'
-import { getSortedPeriods } from './mockSolver'
+import { DAY_ORDER } from './schemas.js'
+import { getSortedPeriods } from './mockSolver.js'
 
 /**
  * Deterministic soft pastel HSL styles for subjects that stay readable in both Light & Dark mode.
@@ -27,37 +27,68 @@ export function getLessonChipVars(subjectId, isDarkMode = false) {
 }
 
 export function getEntitiesByMode(datasets, mode) {
+  const teacherMap = new Map(
+    (datasets.teacher || []).map((t) => [String(t.teacher_id).trim(), String(t.teacher_name).trim()]),
+  )
+
   if (mode === 'teacher') {
-    return (datasets.teacher || []).map((t) => ({
-      id: t.teacher_id,
-      code: t.teacher_id,
-      name: t.teacher_name,
-      sublabel: t.department || '',
-      filterGroup: t.department || '',
-      metaTh: `อาจารย์ผู้สอน: ${t.teacher_name} (${t.teacher_id}) • แผนก: ${t.department || '-'}`,
-      metaEn: `Teacher: ${t.teacher_name} (${t.teacher_id}) • Dept: ${t.department || '-'}`,
-    }))
+    return (datasets.teacher || [])
+      .map((t) => {
+        const id = String(t.teacher_id).trim()
+        const name = String(t.teacher_name).trim()
+        const role = String(t.role).trim()
+        return {
+          id,
+          code: id,
+          name,
+          sublabel: role,
+          filterGroup: role,
+          metaTh: `ครูผู้สอน: ${name} (${id}) • ตำแหน่ง: ${role}`,
+          metaEn: `Teacher: ${name} (${id}) • Role: ${role}`,
+        }
+      })
+      .sort((a, b) => a.code.localeCompare(b.code))
   }
+
   if (mode === 'room') {
-    return (datasets.room || []).map((r) => ({
-      id: r.room_id,
-      code: r.room_id,
-      name: r.room_name,
-      sublabel: `${r.room_type} (${r.capacity})`,
-      filterGroup: r.room_type || '',
-      metaTh: `ห้องเรียน: ${r.room_name} (${r.room_id}) • ประเภท: ${r.room_type} • ความจุ ${r.capacity} ที่นั่ง`,
-      metaEn: `Room: ${r.room_name} (${r.room_id}) • Type: ${r.room_type} • Capacity ${r.capacity}`,
-    }))
+    return (datasets.room || [])
+      .map((r) => {
+        const id = String(r.room_id).trim()
+        const name = String(r.room_name).trim()
+        const type = String(r.room_type).trim()
+        const cap = String(r.capacity).trim()
+        return {
+          id,
+          code: id,
+          name,
+          sublabel: `${type} (${cap})`,
+          filterGroup: type,
+          metaTh: `ห้องเรียน: ${name} (${id}) • ประเภท: ${type} • ความจุ ${cap} ที่นั่ง`,
+          metaEn: `Room: ${name} (${id}) • Type: ${type} • Capacity ${cap}`,
+        }
+      })
+      .sort((a, b) => a.code.localeCompare(b.code))
   }
-  return (datasets.student_group || []).map((g) => ({
-    id: g.group_id,
-    code: g.group_id,
-    name: g.group_name,
-    sublabel: g.advisor || '',
-    filterGroup: g.advisor || '',
-    metaTh: `กลุ่มเรียน: ${g.group_id} — ${g.group_name} (${g.student_count} คน) • ที่ปรึกษา: ${g.advisor || '-'}`,
-    metaEn: `Group: ${g.group_id} — ${g.group_name} (${g.student_count} students) • Advisor: ${g.advisor || '-'}`,
-  }))
+
+  return (datasets.student_group || [])
+    .map((g) => {
+      const id = String(g.group_id).trim()
+      const name = String(g.group_name).trim()
+      const cnt = String(g.student_count).trim()
+      const advId = String(g.advisor).trim()
+      const advName = teacherMap.get(advId)
+      const advDisplay = advName ? `${advId} (${advName})` : advId || '-'
+      return {
+        id,
+        code: id,
+        name,
+        sublabel: advDisplay,
+        filterGroup: advDisplay,
+        metaTh: `กลุ่มเรียน: ${id} — ${name} (${cnt} คน) • ที่ปรึกษา: ${advDisplay}`,
+        metaEn: `Group: ${id} — ${name} (${cnt} students) • Advisor: ${advDisplay}`,
+      }
+    })
+    .sort((a, b) => a.code.localeCompare(b.code))
 }
 
 export function getEntriesForEntity(entries, mode, entityId) {
@@ -75,6 +106,7 @@ export function buildEntitySubjectSummary(entries) {
       map.set(key, {
         subject_id: e.subject_id,
         subject_name: e.subject_name,
+        teacher_id: e.teacher_id,
         teacher_name: e.teacher_name,
         group_id: e.group_id,
         theoryCount: 0,
@@ -91,13 +123,14 @@ export function buildEntitySubjectSummary(entries) {
 }
 
 /**
- * Build day rows with optional horizontal merging of identical adjacent periods.
+ * Build day rows sorted strictly by DAY_ORDER and numeric period (never CSV row order),
+ * with optional horizontal merging of identical adjacent periods.
  */
 export function buildGridMatrix(entityEntries, timeslots, mergeAdjacent = true) {
   const periods = getSortedPeriods(timeslots)
   const entryMap = new Map()
   for (const e of entityEntries || []) {
-    entryMap.set(`${e.day}:${e.period}`, e)
+    entryMap.set(`${e.day}:${Number(e.period)}`, e)
   }
 
   const rows = DAY_ORDER.map((day) => {
@@ -122,14 +155,15 @@ export function buildGridMatrix(entityEntries, timeslots, mergeAdjacent = true) 
       const covered = [pInfo.period]
       while (i + span < periods.length) {
         const nextP = periods[i + span]
+        // Never merge across Period 5 (lunch break)
+        if (nextP.period === 5 || periods[i + span - 1].period === 5) break
         const nextEntry = entryMap.get(`${day}:${nextP.period}`)
         const sameSession =
           nextEntry &&
           nextEntry.subject_id === entry.subject_id &&
           nextEntry.teacher_id === entry.teacher_id &&
           nextEntry.room_id === entry.room_id &&
-          nextEntry.group_id === entry.group_id &&
-          nextEntry.sessionType === entry.sessionType
+          nextEntry.group_id === entry.group_id
         if (!sameSession) break
         covered.push(nextP.period)
         span += 1

@@ -1,7 +1,8 @@
 import { DAY_ORDER } from './schemas.js'
+import { validateScheduleResult } from './scheduleValidator.js'
 
 /**
- * Deterministic 32-bit seeded PRNG (Mulberry32) so Fixed Seed reproduces identical schedules.
+ * Deterministic 32-bit seeded PRNG (Mulberry32).
  */
 function mulberry32(seed) {
   let a = seed >>> 0
@@ -26,506 +27,1072 @@ function shuffleWithRng(list, rng) {
 export function getSortedPeriods(timeslots) {
   const map = new Map()
   for (const ts of timeslots || []) {
-    const p = Number(ts.period)
+    const p = Number(String(ts.period ?? '').trim())
     if (!Number.isFinite(p)) continue
     if (!map.has(p)) {
-      map.set(p, { period: p, start: ts.start || '', end: ts.end || '' })
+      map.set(p, {
+        period: p,
+        start: String(ts.start ?? '').trim(),
+        end: String(ts.end ?? '').trim(),
+      })
     }
   }
   return [...map.values()].sort((a, b) => a.period - b.period)
 }
 
-function isBlockedByCustom(customConstraints, { teacherId, roomId, groupId, day, period, groupDailyCount }) {
-  for (const c of customConstraints || []) {
-    if (!c.enabled) continue
-    if (c.type === 'teacher_unavailable' && c.targetId === teacherId && c.day === day) {
-      if (!c.period || Number(c.period) === Number(period)) {
-        return {
-          blocked: true,
-          reasonTh: `ติดเงื่อนไขอาจารย์ ${teacherId} ไม่ว่าง`,
-          reasonEn: `Blocked by custom rule: teacher ${teacherId} unavailable`,
-        }
-      }
+function buildContext(datasets, specialRules = [], customConstraints = []) {
+  const activeSpecial = new Set(specialRules || [])
+  const teachers = (datasets.teacher || []).map((t) => ({
+    teacher_id: String(t.teacher_id).trim(),
+    teacher_name: String(t.teacher_name).trim(),
+    role: String(t.role).trim(),
+  }))
+  const rooms = (datasets.room || []).map((r) => ({
+    room_id: String(r.room_id).trim(),
+    room_name: String(r.room_name).trim(),
+    room_type: String(r.room_type).trim(),
+    capacity: Number(r.capacity) || 0,
+  }))
+  const groups = (datasets.student_group || []).map((g) => ({
+    group_id: String(g.group_id).trim(),
+    group_name: String(g.group_name).trim(),
+    student_count: Number(g.student_count) || 0,
+    advisor: String(g.advisor).trim(),
+  }))
+  const subjects = (datasets.subject || []).map((s) => ({
+    subject_id: String(s.subject_id).trim(),
+    subject_name: String(s.subject_name).trim(),
+    theory: Number(s.theory) || 0,
+    practice: Number(s.practice) || 0,
+    credit: Number(s.credit) || 0,
+  }))
+  const timeslots = (datasets.timeslot || [])
+    .map((ts) => ({
+      timeslot_id: String(ts.timeslot_id).trim(),
+      day: String(ts.day).trim(),
+      period: Number(ts.period),
+      start: String(ts.start).trim(),
+      end: String(ts.end).trim(),
+    }))
+    .filter((ts) => DAY_ORDER.includes(ts.day) && Number.isFinite(ts.period) && ts.period >= 1 && ts.period <= 10)
+
+  const teacherById = new Map(teachers.map((t) => [t.teacher_id, t]))
+  const roomById = new Map(rooms.map((r) => [r.room_id, r]))
+  const groupById = new Map(groups.map((g) => [g.group_id, g]))
+  const subjectById = new Map(subjects.map((s) => [s.subject_id, s]))
+  const slotByDayPeriod = new Map(timeslots.map((ts) => [`${ts.day}:${ts.period}`, ts]))
+
+  // Eligible teachers per subject from teach.csv
+  const eligibleBySubject = new Map()
+  for (const row of datasets.teach || []) {
+    const tid = String(row.teacher_id ?? '').trim()
+    const sid = String(row.subject_id ?? '').trim()
+    if (!teacherById.has(tid) || !subjectById.has(sid)) continue
+    if (!eligibleBySubject.has(sid)) eligibleBySubject.set(sid, new Set())
+    eligibleBySubject.get(sid).add(tid)
+  }
+
+  // Unique registrations from register.csv
+  const regSeen = new Set()
+  const registrations = []
+  for (const row of datasets.register || []) {
+    const gid = String(row.group_id ?? '').trim()
+    const sid = String(row.subject_id ?? '').trim()
+    const key = `${gid}::${sid}`
+    if (regSeen.has(key) || !groupById.has(gid) || !subjectById.has(sid)) continue
+    regSeen.add(key)
+    const grp = groupById.get(gid)
+    const subj = subjectById.get(sid)
+    const totalPeriods = subj.theory + subj.practice
+    if (totalPeriods <= 0) continue
+    registrations.push({
+      key,
+      group: grp,
+      subject: subj,
+      totalPeriods,
+      eligibleTeachers: [...(eligibleBySubject.get(sid) || [])],
+    })
+  }
+
+  const enabledCustom = (customConstraints || []).filter((c) => c.enabled)
+
+  return {
+    activeSpecial,
+    teachers,
+    rooms,
+    groups,
+    subjects,
+    timeslots,
+    teacherById,
+    roomById,
+    groupById,
+    subjectById,
+    slotByDayPeriod,
+    eligibleBySubject,
+    registrations,
+    enabledCustom,
+  }
+}
+
+function getRequiredRoomType(subject, activeSpecial) {
+  if (!activeSpecial.has('A')) return null
+  if (subject.subject_id === 'HR01' || subject.subject_id === 'ACT01') return null
+  return subject.practice > 0 ? 'Lab' : 'Theory'
+}
+
+function getCompatibleRooms(ctx, studentCount, subject) {
+  const requiredType = getRequiredRoomType(subject, ctx.activeSpecial)
+  return ctx.rooms
+    .filter((r) => r.capacity >= studentCount && (!requiredType || r.room_type === requiredType))
+    .sort((a, b) => a.capacity - b.capacity)
+}
+
+function isCustomBlocked(enabledCustom, { teacherId, roomId, groupId, day, period, groupDayLoadAfter }) {
+  for (const c of enabledCustom) {
+    if (c.type === 'teacher_unavailable' && teacherId && c.targetId === teacherId && c.day === day) {
+      if (!c.period || Number(c.period) === period) return true
     }
-    if (c.type === 'room_unavailable' && c.targetId === roomId && c.day === day) {
-      if (!c.period || Number(c.period) === Number(period)) {
-        return {
-          blocked: true,
-          reasonTh: `ติดเงื่อนไขห้อง ${roomId} งดใช้งาน`,
-          reasonEn: `Blocked by custom rule: room ${roomId} unavailable`,
-        }
-      }
+    if (c.type === 'room_unavailable' && roomId && c.targetId === roomId && c.day === day) {
+      if (!c.period || Number(c.period) === period) return true
     }
-    if (c.type === 'max_periods_per_day' && c.targetId === groupId) {
+    if (c.type === 'max_periods_per_day' && groupId && c.targetId === groupId) {
       const cap = Number(c.maxPeriods)
-      if (Number.isFinite(cap) && cap > 0 && groupDailyCount >= cap) {
-        return {
-          blocked: true,
-          reasonTh: `เกินเพดานคาบสูงสุดต่อวัน (${cap} คาบ)`,
-          reasonEn: `Exceeds custom daily cap (${cap} periods/day)`,
-        }
-      }
+      if (Number.isFinite(cap) && cap > 0 && groupDayLoadAfter > cap) return true
     }
   }
-  return { blocked: false }
+  return false
 }
 
 /**
- * Deterministic Mock Scheduling Solver honoring core invariants, optional rules,
- * custom constraints, and reproducible seed.
+ * Valid contiguous start periods for a block of length `span` (never including Period 5 / lunch).
  */
-export function solveScheduleLocally({ datasets, rules, customConstraints = [], seed }) {
-  const startPerf = performance.now()
-  const safeSeed = Number.isInteger(seed) && seed >= 0 ? seed : Math.floor(Math.random() * 2147483647)
-  const rng = mulberry32(safeSeed)
-
-  const groupsById = new Map((datasets.student_group || []).map((g) => [g.group_id, g]))
-  const teachersById = new Map((datasets.teacher || []).map((t) => [t.teacher_id, t]))
-  const rooms = [...(datasets.room || [])]
-  const subjectsById = new Map((datasets.subject || []).map((s) => [s.subject_id, s]))
-
-  const activeTimeslots = (datasets.timeslot || [])
-    .map((ts) => ({
-      ...ts,
-      periodNum: Number(ts.period),
-    }))
-    .filter((ts) => DAY_ORDER.includes(ts.day) && Number.isFinite(ts.periodNum))
-
-  const timeslotByDayPeriod = new Map(
-    activeTimeslots.map((ts) => [`${ts.day}:${ts.periodNum}`, ts]),
-  )
-
-  const enabledConstraints = (customConstraints || []).filter((c) => c.enabled)
-
-  // Build scheduling tasks (unit sessions or 2-hour lab blocks when labBlock is enabled)
-  const tasks = []
-  let seq = 1
-
-  for (const assign of datasets.teach || []) {
-    const group = groupsById.get(assign.group_id)
-    const teacher = teachersById.get(assign.teacher_id)
-    const subject = subjectsById.get(assign.subject_id)
-    if (!group || !teacher || !subject) continue
-
-    const theoryHrs = Math.max(0, Number(subject.theory_hours) || 0)
-    const practiceHrs = Math.max(0, Number(subject.practice_hours) || 0)
-    const studentCount = Number(group.student_count) || 0
-
-    // Check if there is a pinned slot custom constraint for this group + subject
-    const pinRule = enabledConstraints.find(
-      (c) => c.type === 'group_pin_slot' && c.targetId === group.group_id && c.subjectId === subject.subject_id,
-    )
-
-    // Practice sessions (pack into 2-hour consecutive blocks if rules.labBlock is true)
-    let remPractice = practiceHrs
-    let usedPin = false
-    while (remPractice > 0) {
-      const span = rules.labBlock && remPractice >= 2 ? 2 : 1
-      tasks.push({
-        taskId: `task-${seq++}`,
-        group_id: group.group_id,
-        group_name: group.group_name,
-        advisor: group.advisor || '',
-        student_count: studentCount,
-        teacher_id: teacher.teacher_id,
-        teacher_name: teacher.teacher_name,
-        department: teacher.department || '',
-        subject_id: subject.subject_id,
-        subject_name: subject.subject_name,
-        sessionType: 'Practice',
-        requiredRoomType: subject.room_type === 'Lab' ? 'Lab' : 'Lab',
-        span,
-        pinned: !usedPin && pinRule ? { day: pinRule.day, period: Number(pinRule.period) } : null,
-      })
-      if (!usedPin && pinRule) usedPin = true
-      remPractice -= span
+function getValidStartPeriodsForDay(ctx, day, span) {
+  const starts = []
+  for (let p = 1; p <= 10 - span + 1; p += 1) {
+    let ok = true
+    for (let k = 0; k < span; k += 1) {
+      const cur = p + k
+      if (cur === 5 || !ctx.slotByDayPeriod.has(`${day}:${cur}`)) {
+        ok = false
+        break
+      }
     }
+    if (ok) starts.push(p)
+  }
+  return starts
+}
 
-    // Theory sessions
-    for (let i = 0; i < theoryHrs; i += 1) {
-      tasks.push({
-        taskId: `task-${seq++}`,
-        group_id: group.group_id,
-        group_name: group.group_name,
-        advisor: group.advisor || '',
-        student_count: studentCount,
-        teacher_id: teacher.teacher_id,
-        teacher_name: teacher.teacher_name,
-        department: teacher.department || '',
-        subject_id: subject.subject_id,
-        subject_name: subject.subject_name,
-        sessionType: 'Theory',
-        requiredRoomType: subject.room_type === 'Lab' ? 'Theory' : subject.room_type || 'Theory',
-        span: 1,
-        pinned: !usedPin && pinRule ? { day: pinRule.day, period: Number(pinRule.period) } : null,
-      })
-      if (!usedPin && pinRule) usedPin = true
+/**
+ * Phase 1 (Agent 2): Assign exactly ONE teacher per (group_id, subject_id) satisfying:
+ * - H6 (eligible in teach.csv)
+ * - H9 (weekly load <= 26, and if E active, heavy span>=4 blocks <= 5 per teacher)
+ * - H10 (consistent teacher all week)
+ * - Special C (HR01 -> group.advisor if eligible)
+ * - Special D (ACT01 -> distinct teachers for every group so all groups run Wed P8-9 concurrently)
+ */
+function assignTeachers(ctx, rng) {
+  const teacherLoad = new Map(ctx.teachers.map((t) => [t.teacher_id, 0]))
+  const teacherHeavyCount = new Map(ctx.teachers.map((t) => [t.teacher_id, 0])) // blocks with span >= 4
+  const act01TeachersUsed = new Set()
+  const assignment = new Map() // reg.key -> teacher_id
+
+  // 1. Special C: HR01 -> advisor
+  if (ctx.activeSpecial.has('C')) {
+    for (const reg of ctx.registrations) {
+      if (reg.subject.subject_id !== 'HR01') continue
+      const adv = reg.group.advisor
+      if (reg.eligibleTeachers.includes(adv)) {
+        assignment.set(reg.key, adv)
+        teacherLoad.set(adv, (teacherLoad.get(adv) || 0) + reg.totalPeriods)
+      }
     }
   }
 
-  // Sort hardest tasks first (pinned -> 2-hr lab blocks -> randomized tie-break using seed)
-  const shuffledTasks = shuffleWithRng(tasks, rng).sort((a, b) => {
-    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1
-    if (a.span !== b.span) return b.span - a.span
-    if (a.requiredRoomType !== b.requiredRoomType) return a.requiredRoomType === 'Lab' ? -1 : 1
-    return 0
+  // 2. Special D: ACT01 -> distinct teachers (prefer group's advisor first if eligible & unused)
+  if (ctx.activeSpecial.has('D')) {
+    const actRegs = ctx.registrations
+      .filter((r) => r.subject.subject_id === 'ACT01')
+      .sort((a, b) => a.eligibleTeachers.length - b.eligibleTeachers.length)
+    for (const reg of actRegs) {
+      const adv = reg.group.advisor
+      let chosen = null
+      if (reg.eligibleTeachers.includes(adv) && !act01TeachersUsed.has(adv)) {
+        chosen = adv
+      } else {
+        const candidates = shuffleWithRng(
+          reg.eligibleTeachers.filter((tid) => !act01TeachersUsed.has(tid)),
+          rng,
+        ).sort((a, b) => (teacherLoad.get(a) || 0) - (teacherLoad.get(b) || 0))
+        chosen = candidates[0] || reg.eligibleTeachers[0] || null
+      }
+      if (chosen) {
+        act01TeachersUsed.add(chosen)
+        assignment.set(reg.key, chosen)
+        teacherLoad.set(chosen, (teacherLoad.get(chosen) || 0) + reg.totalPeriods)
+      }
+    }
+  }
+
+  // 3. Remaining registrations ordered by MRV (fewest eligible teachers first, then largest periods)
+  const remaining = shuffleWithRng(
+    ctx.registrations.filter((r) => !assignment.has(r.key)),
+    rng,
+  ).sort((a, b) => {
+    const aHeavy = ctx.activeSpecial.has('E') && a.subject.practice > 0 && a.subject.subject_id !== 'ACT01' && a.totalPeriods >= 4 ? 1 : 0
+    const bHeavy = ctx.activeSpecial.has('E') && b.subject.practice > 0 && b.subject.subject_id !== 'ACT01' && b.totalPeriods >= 4 ? 1 : 0
+    if (a.eligibleTeachers.length !== b.eligibleTeachers.length) {
+      return a.eligibleTeachers.length - b.eligibleTeachers.length
+    }
+    if (aHeavy !== bHeavy) return bHeavy - aHeavy
+    return b.totalPeriods - a.totalPeriods
   })
 
-  // Occupancy trackers
-  const groupBusy = new Set() // group:day:period
-  const teacherBusy = new Set() // teacher:day:period
-  const roomBusy = new Set() // room:day:period
-  const groupDayCount = new Map() // group:day -> count
-  const groupSubjectDays = new Map() // group:subject -> Set(day)
+  for (const reg of remaining) {
+    const isHeavyBlock =
+      ctx.activeSpecial.has('E') &&
+      reg.subject.subject_id !== 'ACT01' &&
+      reg.subject.practice > 0 &&
+      reg.totalPeriods >= 4
 
-  const entries = []
-  const warnings = []
-  let entrySeq = 1
-
-  function getCompatibleRooms(task) {
-    const exact = rooms.filter(
-      (r) => r.room_type === task.requiredRoomType && Number(r.capacity) >= task.student_count,
-    )
-    if (exact.length > 0) return shuffleWithRng(exact, rng)
-    const sameType = rooms.filter((r) => r.room_type === task.requiredRoomType)
-    if (sameType.length > 0) return shuffleWithRng(sameType, rng)
-    const fitCap = rooms.filter((r) => Number(r.capacity) >= task.student_count)
-    if (fitCap.length > 0) return shuffleWithRng(fitCap, rng)
-    return shuffleWithRng(rooms, rng)
-  }
-
-  function scoreCandidate(task, day, startPeriod, room, relaxLunch) {
-    let score = rng() * 2 // tiny seeded jitter for variety across seeds
-
-    // Lunch break rule (Period 5)
-    for (let offset = 0; offset < task.span; offset += 1) {
-      const p = startPeriod + offset
-      if (rules.lunchBreak && p === 5) {
-        if (!relaxLunch) return null
-        score -= 100
-      }
-      if (rules.advisorHomeRoom && day === 'Fri' && p === 1) {
-        score -= 25
-      }
-    }
-
-    // Spread same subject across different days
-    const subjDays = groupSubjectDays.get(`${task.group_id}:${task.subject_id}`)
-    if (rules.spreadSubjects && subjDays?.has(day)) {
-      score -= 18
-    }
-
-    // Balance daily load per group
-    const dayLoad = groupDayCount.get(`${task.group_id}:${day}`) || 0
-    if (rules.balanceDailyLoad) {
-      score -= dayLoad * 4.5
-      if (dayLoad + task.span > 6) score -= 20
-    }
-
-    // Prefer morning periods (1-4) for Theory, afternoon (6-8) for Practice
-    if (rules.morningTheory) {
-      if (task.sessionType === 'Theory' && startPeriod <= 4) score += 8
-      if (task.sessionType === 'Practice' && startPeriod >= 6) score += 5
-    }
-
-    // Prefer exact room type & tighter capacity fit
-    if (room.room_type === task.requiredRoomType) score += 10
-    const capDiff = Math.max(0, Number(room.capacity) - task.student_count)
-    score -= capDiff * 0.05
-
-    return score
-  }
-
-  function tryPlaceTask(task, relaxLunch = false) {
-    const candidateRooms = getCompatibleRooms(task)
-    let best = null
-
-    const candidateDays = task.pinned ? [task.pinned.day] : shuffleWithRng(DAY_ORDER, rng)
-
-    for (const day of candidateDays) {
-      const daySlots = activeTimeslots
-        .filter((ts) => ts.day === day)
-        .sort((a, b) => a.periodNum - b.periodNum)
-
-      for (const slot of daySlots) {
-        const startP = slot.periodNum
-        if (task.pinned && startP !== task.pinned.period) continue
-
-        // Verify all spanned periods exist and are free for group & teacher
-        let slotsOk = true
-        for (let offset = 0; offset < task.span; offset += 1) {
-          const p = startP + offset
-          if (!timeslotByDayPeriod.has(`${day}:${p}`)) {
-            slotsOk = false
-            break
-          }
-          if (groupBusy.has(`${task.group_id}:${day}:${p}`) || teacherBusy.has(`${task.teacher_id}:${day}:${p}`)) {
-            slotsOk = false
-            break
-          }
-          const dayCountNow = (groupDayCount.get(`${task.group_id}:${day}`) || 0) + offset
-          const ccCheck = isBlockedByCustom(enabledConstraints, {
-            teacherId: task.teacher_id,
-            roomId: null,
-            groupId: task.group_id,
-            day,
-            period: p,
-            groupDailyCount: dayCountNow,
-          })
-          if (ccCheck.blocked) {
-            slotsOk = false
-            break
-          }
-        }
-        if (!slotsOk) continue
-
-        for (const room of candidateRooms) {
-          let roomOk = true
-          for (let offset = 0; offset < task.span; offset += 1) {
-            const p = startP + offset
-            if (roomBusy.has(`${room.room_id}:${day}:${p}`)) {
-              roomOk = false
-              break
-            }
-            const ccRoom = isBlockedByCustom(enabledConstraints, {
-              teacherId: null,
-              roomId: room.room_id,
-              groupId: null,
-              day,
-              period: p,
-              groupDailyCount: 0,
-            })
-            if (ccRoom.blocked) {
-              roomOk = false
-              break
-            }
-          }
-          if (!roomOk) continue
-
-          const score = scoreCandidate(task, day, startP, room, relaxLunch)
-          if (score === null) continue
-          if (!best || score > best.score) {
-            best = { day, startPeriod: startP, room, score }
-          }
-        }
-      }
-    }
-
-    if (!best) return false
-
-    const blockId = `blk-${task.taskId}`
-    for (let offset = 0; offset < task.span; offset += 1) {
-      const p = best.startPeriod + offset
-      const ts = timeslotByDayPeriod.get(`${best.day}:${p}`)
-      groupBusy.add(`${task.group_id}:${best.day}:${p}`)
-      teacherBusy.add(`${task.teacher_id}:${best.day}:${p}`)
-      roomBusy.add(`${best.room.room_id}:${best.day}:${p}`)
-      groupDayCount.set(
-        `${task.group_id}:${best.day}`,
-        (groupDayCount.get(`${task.group_id}:${best.day}`) || 0) + 1,
-      )
-      const gsKey = `${task.group_id}:${task.subject_id}`
-      if (!groupSubjectDays.has(gsKey)) groupSubjectDays.set(gsKey, new Set())
-      groupSubjectDays.get(gsKey).add(best.day)
-
-      entries.push({
-        id: `entry-${entrySeq++}`,
-        blockId,
-        day: best.day,
-        period: p,
-        start: ts?.start || '',
-        end: ts?.end || '',
-        group_id: task.group_id,
-        group_name: task.group_name,
-        advisor: task.advisor,
-        teacher_id: task.teacher_id,
-        teacher_name: task.teacher_name,
-        department: task.department,
-        subject_id: task.subject_id,
-        subject_name: task.subject_name,
-        room_id: best.room.room_id,
-        room_name: best.room.room_name,
-        room_type: best.room.room_type,
-        sessionType: task.sessionType,
-        isPinned: Boolean(task.pinned),
-        manuallyMoved: false,
+    const eligible = shuffleWithRng(reg.eligibleTeachers, rng)
+    const scored = eligible
+      .map((tid) => {
+        const load = teacherLoad.get(tid) || 0
+        const heavy = teacherHeavyCount.get(tid) || 0
+        const fitsCap = load + reg.totalPeriods <= 26
+        const fitsHeavy = !isHeavyBlock || heavy < 5
+        const isLeader = ctx.teacherById.get(tid)?.role === 'Leader' ? 1 : 0
+        // Strongly prefer fitting both weekly cap (26) and heavy block cap (<=5), then lowest load
+        let score = 0
+        if (!fitsCap) score += 10000
+        if (!fitsHeavy) score += 2000
+        score += load * 10 + heavy * 18 + (ctx.activeSpecial.has('B') ? isLeader * 2 : 0) + rng()
+        return { tid, score }
       })
-    }
+      .sort((a, b) => a.score - b.score)
 
+    if (scored.length > 0) {
+      const chosen = scored[0].tid
+      assignment.set(reg.key, chosen)
+      teacherLoad.set(chosen, (teacherLoad.get(chosen) || 0) + reg.totalPeriods)
+      if (isHeavyBlock) {
+        teacherHeavyCount.set(chosen, (teacherHeavyCount.get(chosen) || 0) + 1)
+      }
+    }
+  }
+
+  return { assignment, teacherLoad, teacherHeavyCount }
+}
+
+/**
+ * Build scheduling blocks for each assigned (group_id, subject_id) pair.
+ */
+function buildBlocks(ctx, teacherAssignment) {
+  const blocks = []
+  let seq = 1
+
+  for (const reg of ctx.registrations) {
+    const teacherId = teacherAssignment.get(reg.key)
+    if (!teacherId) continue
+
+    const isAct01 = reg.subject.subject_id === 'ACT01'
+    const isPracticeBlockE = ctx.activeSpecial.has('E') && !isAct01 && reg.subject.practice > 0
+    const isPinnedD = ctx.activeSpecial.has('D') && isAct01
+    const compatibleRooms = getCompatibleRooms(ctx, reg.group.student_count, reg.subject)
+
+    const pinCustom = ctx.enabledCustom.find(
+      (c) =>
+        c.type === 'group_pin_slot' &&
+        c.targetId === reg.group.group_id &&
+        c.subjectId === reg.subject.subject_id,
+    )
+
+    if (isPinnedD) {
+      blocks.push({
+        blockId: `blk-${seq++}`,
+        regKey: reg.key,
+        group: reg.group,
+        subject: reg.subject,
+        teacherId,
+        eligibleTeachers: reg.eligibleTeachers,
+        span: reg.totalPeriods,
+        pinned: { day: 'Wed', period: 8 },
+        isSpecialD: true,
+        isSpecialE: false,
+        compatibleRooms,
+      })
+    } else if (isPracticeBlockE) {
+      // Special E: entire theory + practice as ONE contiguous block in same day/room/teacher
+      blocks.push({
+        blockId: `blk-${seq++}`,
+        regKey: reg.key,
+        group: reg.group,
+        subject: reg.subject,
+        teacherId,
+        eligibleTeachers: reg.eligibleTeachers,
+        span: reg.totalPeriods,
+        pinned: pinCustom ? { day: pinCustom.day, period: Number(pinCustom.period) } : null,
+        isSpecialD: false,
+        isSpecialE: true,
+        compatibleRooms,
+      })
+    } else {
+      // Split into clean 2-period chunks (or 1-period units) so daily loads stay balanced
+      let rem = reg.totalPeriods
+      let firstChunk = true
+      while (rem > 0) {
+        const span = rem >= 2 && (isAct01 || reg.subject.practice > 0 || reg.subject.theory === 2) ? 2 : 1
+        blocks.push({
+          blockId: `blk-${seq++}`,
+          regKey: reg.key,
+          group: reg.group,
+          subject: reg.subject,
+          teacherId,
+          eligibleTeachers: reg.eligibleTeachers,
+          span,
+          canSplit: !isAct01 && span > 1,
+          pinned: firstChunk && pinCustom ? { day: pinCustom.day, period: Number(pinCustom.period) } : null,
+          isSpecialD: false,
+          isSpecialE: false,
+          compatibleRooms,
+        })
+        firstChunk = false
+        rem -= span
+      }
+    }
+  }
+
+  return blocks
+}
+
+/**
+ * Stateful schedule board supporting fast placement, unplacement, conflict lookup, and repair.
+ */
+function createBoard(ctx) {
+  const groupSlot = new Map() // g:day:p -> placement
+  const teacherSlot = new Map() // t:day:p -> placement
+  const roomSlot = new Map() // r:day:p -> placement
+  const groupDayCount = new Map() // g:day -> count
+  const teacherDayCount = new Map() // t:day -> count
+  const teacherWeekCount = new Map() // t -> count
+  const placements = new Map() // blockId -> placement
+
+  function canPlace(block, day, startPeriod, room, teacherId = block.teacherId) {
+    const teacher = ctx.teacherById.get(teacherId)
+    if (!teacher) return false
+
+    // H3: group <= 8/day
+    const gDay = groupDayCount.get(`${block.group.group_id}:${day}`) || 0
+    if (gDay + block.span > 8) return false
+
+    // H9: teacher <= 6/day & <= 26/week
+    const tDay = teacherDayCount.get(`${teacherId}:${day}`) || 0
+    if (tDay + block.span > 6) return false
+    const tWeek = teacherWeekCount.get(teacherId) || 0
+    if (tWeek + block.span > 26) return false
+
+    for (let k = 0; k < block.span; k += 1) {
+      const p = startPeriod + k
+      if (p === 5 || !ctx.slotByDayPeriod.has(`${day}:${p}`)) return false
+      if (ctx.activeSpecial.has('B') && teacher.role === 'Leader' && day === 'Tue' && p === 8) {
+        return false
+      }
+      if (groupSlot.has(`${block.group.group_id}:${day}:${p}`)) return false
+      if (teacherSlot.has(`${teacherId}:${day}:${p}`)) return false
+      if (roomSlot.has(`${room.room_id}:${day}:${p}`)) return false
+      if (
+        isCustomBlocked(ctx.enabledCustom, {
+          teacherId,
+          roomId: room.room_id,
+          groupId: block.group.group_id,
+          day,
+          period: p,
+          groupDayLoadAfter: gDay + block.span,
+        })
+      ) {
+        return false
+      }
+    }
     return true
   }
 
-  let totalRequiredPeriods = 0
-  let unscheduledPeriods = 0
+  function findCollisions(block, day, startPeriod, room, teacherId = block.teacherId) {
+    const teacher = ctx.teacherById.get(teacherId)
+    if (!teacher) return null
 
-  for (const task of shuffledTasks) {
-    totalRequiredPeriods += task.span
-    let placed = tryPlaceTask(task, false)
-    if (!placed && task.pinned) {
-      // Retry without pin if pinned slot conflicted
-      const unpinned = { ...task, pinned: null }
-      placed = tryPlaceTask(unpinned, false)
-      if (placed) {
-        warnings.push({
-          th: `ไม่สามารถตรึงวิชา ${task.subject_id} (${task.group_id}) ในคาบที่กำหนดได้ จึงจัดลงคาบว่างอื่นแทน`,
-          en: `Could not pin ${task.subject_id} (${task.group_id}) to requested slot; placed in an alternative free slot.`,
+    // Check intrinsic non-ejectable constraints first
+    for (let k = 0; k < block.span; k += 1) {
+      const p = startPeriod + k
+      if (p === 5 || !ctx.slotByDayPeriod.has(`${day}:${p}`)) return null
+      if (ctx.activeSpecial.has('B') && teacher.role === 'Leader' && day === 'Tue' && p === 8) return null
+      if (
+        isCustomBlocked(ctx.enabledCustom, {
+          teacherId,
+          roomId: room.room_id,
+          groupId: block.group.group_id,
+          day,
+          period: p,
+          groupDayLoadAfter: block.span,
+        })
+      ) {
+        return null
+      }
+    }
+
+    const colliding = new Map()
+    for (let k = 0; k < block.span; k += 1) {
+      const p = startPeriod + k
+      const gP = groupSlot.get(`${block.group.group_id}:${day}:${p}`)
+      const tP = teacherSlot.get(`${teacherId}:${day}:${p}`)
+      const rP = roomSlot.get(`${room.room_id}:${day}:${p}`)
+      for (const hit of [gP, tP, rP]) {
+        if (hit) {
+          if (hit.block.isSpecialD) return null // never eject pinned D blocks
+          colliding.set(hit.block.blockId, hit)
+        }
+      }
+    }
+    return [...colliding.values()]
+  }
+
+  function place(block, day, startPeriod, room, teacherId = block.teacherId) {
+    const placement = { block: { ...block, teacherId }, day, startPeriod, room, teacherId }
+    placements.set(block.blockId, placement)
+    for (let k = 0; k < block.span; k += 1) {
+      const p = startPeriod + k
+      groupSlot.set(`${block.group.group_id}:${day}:${p}`, placement)
+      teacherSlot.set(`${teacherId}:${day}:${p}`, placement)
+      roomSlot.set(`${room.room_id}:${day}:${p}`, placement)
+    }
+    groupDayCount.set(
+      `${block.group.group_id}:${day}`,
+      (groupDayCount.get(`${block.group.group_id}:${day}`) || 0) + block.span,
+    )
+    teacherDayCount.set(
+      `${teacherId}:${day}`,
+      (teacherDayCount.get(`${teacherId}:${day}`) || 0) + block.span,
+    )
+    teacherWeekCount.set(teacherId, (teacherWeekCount.get(teacherId) || 0) + block.span)
+    return placement
+  }
+
+  function unplace(blockId) {
+    const placement = placements.get(blockId)
+    if (!placement) return null
+    const { block, day, startPeriod, room, teacherId } = placement
+    placements.delete(blockId)
+    for (let k = 0; k < block.span; k += 1) {
+      const p = startPeriod + k
+      groupSlot.delete(`${block.group.group_id}:${day}:${p}`)
+      teacherSlot.delete(`${teacherId}:${day}:${p}`)
+      roomSlot.delete(`${room.room_id}:${day}:${p}`)
+    }
+    groupDayCount.set(
+      `${block.group.group_id}:${day}`,
+      Math.max(0, (groupDayCount.get(`${block.group.group_id}:${day}`) || 0) - block.span),
+    )
+    teacherDayCount.set(
+      `${teacherId}:${day}`,
+      Math.max(0, (teacherDayCount.get(`${teacherId}:${day}`) || 0) - block.span),
+    )
+    teacherWeekCount.set(
+      teacherId,
+      Math.max(0, (teacherWeekCount.get(teacherId) || 0) - block.span),
+    )
+    return placement
+  }
+
+  function toEntries() {
+    const out = []
+    let idx = 1
+    for (const p of placements.values()) {
+      const { block, day, startPeriod, room, teacherId } = p
+      const teacher = ctx.teacherById.get(teacherId)
+      for (let k = 0; k < block.span; k += 1) {
+        const period = startPeriod + k
+        const ts = ctx.slotByDayPeriod.get(`${day}:${period}`)
+        out.push({
+          id: `entry-${idx++}`,
+          blockId: block.blockId,
+          timeslot_id: ts.timeslot_id,
+          day,
+          period,
+          start: ts.start,
+          end: ts.end,
+          group_id: block.group.group_id,
+          group_name: block.group.group_name,
+          advisor: block.group.advisor,
+          teacher_id: teacherId,
+          teacher_name: teacher?.teacher_name || teacherId,
+          teacher_role: teacher?.role || 'Teacher',
+          subject_id: block.subject.subject_id,
+          subject_name: block.subject.subject_name,
+          room_id: room.room_id,
+          room_name: room.room_name,
+          room_type: room.room_type,
+          sessionType: block.subject.practice > 0 ? 'Practice' : 'Theory',
+          isPinned: Boolean(block.pinned),
+          manuallyMoved: false,
         })
       }
     }
-    if (!placed && task.span === 2) {
-      // Split 2-hr lab block into two 1-hr tasks as fallback
-      const singleA = { ...task, taskId: `${task.taskId}-a`, span: 1, pinned: null }
-      const singleB = { ...task, taskId: `${task.taskId}-b`, span: 1, pinned: null }
-      const okA = tryPlaceTask(singleA, true)
-      const okB = tryPlaceTask(singleB, true)
-      placed = okA && okB
-      if (!okA) unscheduledPeriods += 1
-      if (!okB) unscheduledPeriods += 1
-    } else if (!placed) {
-      placed = tryPlaceTask(task, true)
-      if (!placed) {
-        unscheduledPeriods += task.span
-        warnings.push({
-          th: `ไม่สามารถจัดคาบวิชา ${task.subject_id} ของกลุ่ม ${task.group_id} ได้ (${task.span} คาบ)`,
-          en: `Could not schedule ${task.subject_id} for group ${task.group_id} (${task.span} periods).`,
-        })
-      }
-    }
+    return out
   }
-
-  // Compute rule compliance score
-  let lunchViolations = 0
-  let morningTheoryHits = 0
-  let totalTheory = 0
-  for (const e of entries) {
-    if (rules.lunchBreak && e.period === 5) lunchViolations += 1
-    if (e.sessionType === 'Theory') {
-      totalTheory += 1
-      if (e.period <= 4) morningTheoryHits += 1
-    }
-  }
-
-  const placementRatio = totalRequiredPeriods > 0 ? entries.length / totalRequiredPeriods : 1
-  const penalty = lunchViolations * 4 + unscheduledPeriods * 10
-  const ruleScore = Math.max(0, Math.min(100, Math.round(placementRatio * 100 - penalty)))
 
   return {
-    entries,
+    groupDayCount,
+    teacherDayCount,
+    teacherWeekCount,
+    placements,
+    canPlace,
+    findCollisions,
+    place,
+    unplace,
+    toEntries,
+  }
+}
+
+/**
+ * Score a valid candidate placement using Best-Fit Room, Window Preservation, and Daily Balance.
+ */
+function scoreCandidate(ctx, board, block, day, startPeriod, room, rng) {
+  let score = rng() * 1.5
+
+  // 1. Strong Best-Fit Room preference: preserve large rooms (e.g., cap 54) for large groups!
+  const waste = Math.max(0, room.capacity - block.group.student_count)
+  score -= waste * 6
+
+  // Prefer natural room type even when Special Rule A is disabled
+  const idealType = block.subject.practice > 0 ? 'Lab' : 'Theory'
+  if (block.subject.subject_id !== 'HR01' && block.subject.subject_id !== 'ACT01' && room.room_type === idealType) {
+    score += 8
+  }
+
+  // 2. Balance daily loads for group (<=8) and teacher (<=6)
+  const gDay = board.groupDayCount.get(`${block.group.group_id}:${day}`) || 0
+  const tDay = board.teacherDayCount.get(`${block.teacherId}:${day}`) || 0
+  score -= gDay * 3.5 + tDay * 4.5
+
+  // 3. Preserve contiguous 4-period windows (P1–P4, P6–P9) when placing shorter blocks
+  if (block.span === 4) {
+    // Prefer morning P1–P4 or clean afternoon P6–P9
+    if (startPeriod === 1 || startPeriod === 6) score += 14
+    else if (startPeriod === 7) score += 10
+  } else if (block.span === 2) {
+    // Edge-aligned pairs preserve remaining contiguous windows cleanly
+    if (startPeriod === 1 || startPeriod === 3 || startPeriod === 6 || startPeriod === 8 || startPeriod === 9) {
+      score += 6
+    }
+  } else if (block.span === 1) {
+    // Prefer P10 or edges so 4-period windows stay unfragmented
+    if (startPeriod === 10) score += 9
+    else if (startPeriod === 1 || startPeriod === 4 || startPeriod === 6 || startPeriod === 9) score += 4
+  }
+
+  // Prefer earlier periods slightly over period 10 for normal theory classes
+  if (startPeriod + block.span - 1 <= 8) score += 3
+
+  return score
+}
+
+function findBestPlacement(ctx, board, block, rng, teacherId = block.teacherId) {
+  const days = block.pinned ? [block.pinned.day] : shuffleWithRng(DAY_ORDER, rng)
+  let best = null
+
+  for (const day of days) {
+    const starts = block.pinned
+      ? [block.pinned.period]
+      : getValidStartPeriodsForDay(ctx, day, block.span)
+
+    for (const startPeriod of starts) {
+      for (const room of block.compatibleRooms) {
+        if (!board.canPlace(block, day, startPeriod, room, teacherId)) continue
+        const s = scoreCandidate(ctx, board, { ...block, teacherId }, day, startPeriod, room, rng)
+        if (!best || s > best.score) {
+          best = { day, startPeriod, room, teacherId, score: s }
+        }
+      }
+    }
+  }
+  return best
+}
+
+function attemptSingleRun(ctx, seed) {
+  const rng = mulberry32(seed)
+  const { assignment } = assignTeachers(ctx, rng)
+  const rawBlocks = buildBlocks(ctx, assignment)
+
+  // MRV Priority Ordering:
+  // 1. Special D pinned blocks (largest group first for optimal room bipartite matching)
+  // 2. Fewest compatible rooms (automatically handles tight large-room bottlenecks!)
+  // 3. Longest contiguous block span (4 before 2 before 1)
+  // 4. Largest student group
+  const orderedBlocks = shuffleWithRng(rawBlocks, rng).sort((a, b) => {
+    if (a.isSpecialD !== b.isSpecialD) return a.isSpecialD ? -1 : 1
+    if (a.isSpecialD && b.isSpecialD) return b.group.student_count - a.group.student_count
+    if (a.compatibleRooms.length !== b.compatibleRooms.length) {
+      return a.compatibleRooms.length - b.compatibleRooms.length
+    }
+    if (a.span !== b.span) return b.span - a.span
+    return b.group.student_count - a.group.student_count
+  })
+
+  const board = createBoard(ctx)
+  const unplaced = []
+  let repairMoves = 0
+
+  for (const block of orderedBlocks) {
+    const best = findBestPlacement(ctx, board, block, rng)
+    if (best) {
+      board.place(block, best.day, best.startPeriod, best.room, best.teacherId)
+    } else if (block.canSplit && block.span === 2) {
+      // Fallback: split flexible 2-hr non-E block into two 1-hr blocks
+      const partA = { ...block, blockId: `${block.blockId}-a`, span: 1, canSplit: false, pinned: null }
+      const partB = { ...block, blockId: `${block.blockId}-b`, span: 1, canSplit: false, pinned: null }
+      for (const part of [partA, partB]) {
+        const subBest = findBestPlacement(ctx, board, part, rng)
+        if (subBest) board.place(part, subBest.day, subBest.startPeriod, subBest.room, subBest.teacherId)
+        else unplaced.push(part)
+      }
+    } else {
+      unplaced.push(block)
+    }
+  }
+
+  // Conflict-Directed Ejection-Chain Repair for any remaining unplaced blocks
+  const stillUnplaced = []
+  for (const stuck of unplaced) {
+    let fixed = false
+
+    // Try 1: Switch teacher for the whole regKey (only if no other blocks of same regKey placed yet)
+    const siblingPlacements = [...board.placements.values()].filter((p) => p.block.regKey === stuck.regKey)
+    if (siblingPlacements.length === 0 && !(ctx.activeSpecial.has('C') && stuck.subject.subject_id === 'HR01')) {
+      for (const altTid of shuffleWithRng(stuck.eligibleTeachers, rng)) {
+        if (altTid === stuck.teacherId) continue
+        const bestAlt = findBestPlacement(ctx, board, stuck, rng, altTid)
+        if (bestAlt) {
+          board.place(stuck, bestAlt.day, bestAlt.startPeriod, bestAlt.room, altTid)
+          repairMoves += 1
+          fixed = true
+          break
+        }
+      }
+    }
+    if (fixed) continue
+
+    // Try 2: 1-block or 2-block ejection & re-insertion
+    const days = stuck.pinned ? [stuck.pinned.day] : shuffleWithRng(DAY_ORDER, rng)
+    outer: for (const day of days) {
+      const starts = stuck.pinned
+        ? [stuck.pinned.period]
+        : getValidStartPeriodsForDay(ctx, day, stuck.span)
+      for (const startPeriod of starts) {
+        for (const room of stuck.compatibleRooms) {
+          const collisions = board.findCollisions(stuck, day, startPeriod, room)
+          if (!collisions || collisions.length === 0 || collisions.length > 2) continue
+
+          // Temporarily remove colliding blocks
+          const removed = collisions.map((c) => board.unplace(c.block.blockId)).filter(Boolean)
+          if (!board.canPlace(stuck, day, startPeriod, room)) {
+            removed.forEach((r) => board.place(r.block, r.day, r.startPeriod, r.room, r.teacherId))
+            continue
+          }
+
+          board.place(stuck, day, startPeriod, room)
+          const relocated = []
+          let allRelocated = true
+
+          for (const ej of removed) {
+            const alt = findBestPlacement(ctx, board, ej.block, rng, ej.teacherId)
+            if (alt) {
+              board.place(ej.block, alt.day, alt.startPeriod, alt.room, alt.teacherId)
+              relocated.push(ej.block.blockId)
+            } else {
+              allRelocated = false
+              break
+            }
+          }
+
+          if (allRelocated) {
+            repairMoves += 1
+            fixed = true
+            break outer
+          }
+
+          // Roll back atomically
+          relocated.forEach((id) => board.unplace(id))
+          board.unplace(stuck.blockId)
+          removed.forEach((r) => board.place(r.block, r.day, r.startPeriod, r.room, r.teacherId))
+        }
+      }
+    }
+
+    if (!fixed) stillUnplaced.push(stuck)
+  }
+
+  return {
+    entries: board.toEntries(),
+    unplacedBlocks: stillUnplaced,
+    repairMoves,
+  }
+}
+
+/**
+ * Baseline Sequential Greedy Solver (for fair side-by-side AI Benchmark comparison on exact same data & seed).
+ * Processes registrations in raw CSV order, first eligible teacher, first-fit room, no MRV, no repair.
+ */
+export function runBaselineGreedy({ datasets, specialRules = [], customConstraints = [], seed = 2569 }) {
+  const t0 = performance.now()
+  const ctx = buildContext(datasets, specialRules, customConstraints)
+  const board = createBoard(ctx)
+  const teacherLoad = new Map(ctx.teachers.map((t) => [t.teacher_id, 0]))
+  const act01Teachers = new Set()
+
+  // Raw room order (NOT best-fit sorted — demonstrates resource-clash vulnerability!)
+  const rawRooms = [...ctx.rooms]
+  let seq = 1
+  let unscheduledPeriods = 0
+
+  for (const reg of ctx.registrations) {
+    let chosenTeacher = null
+    if (ctx.activeSpecial.has('C') && reg.subject.subject_id === 'HR01' && reg.eligibleTeachers.includes(reg.group.advisor)) {
+      chosenTeacher = reg.group.advisor
+    } else if (ctx.activeSpecial.has('D') && reg.subject.subject_id === 'ACT01') {
+      chosenTeacher = reg.eligibleTeachers.find((tid) => !act01Teachers.has(tid)) || reg.eligibleTeachers[0]
+      if (chosenTeacher) act01Teachers.add(chosenTeacher)
+    } else {
+      chosenTeacher =
+        reg.eligibleTeachers.find((tid) => (teacherLoad.get(tid) || 0) + reg.totalPeriods <= 26) ||
+        reg.eligibleTeachers[0]
+    }
+    if (!chosenTeacher) {
+      unscheduledPeriods += reg.totalPeriods
+      continue
+    }
+    teacherLoad.set(chosenTeacher, (teacherLoad.get(chosenTeacher) || 0) + reg.totalPeriods)
+
+    const reqType = getRequiredRoomType(reg.subject, ctx.activeSpecial)
+    const rooms = rawRooms.filter(
+      (r) => r.capacity >= reg.group.student_count && (!reqType || r.room_type === reqType),
+    )
+
+    const isD = ctx.activeSpecial.has('D') && reg.subject.subject_id === 'ACT01'
+    const isE = ctx.activeSpecial.has('E') && reg.subject.subject_id !== 'ACT01' && reg.subject.practice > 0
+    const spans = isD || isE ? [reg.totalPeriods] : Array.from({ length: reg.totalPeriods }, () => 1)
+
+    for (const span of spans) {
+      const blk = {
+        blockId: `base-${seq++}`,
+        regKey: reg.key,
+        group: reg.group,
+        subject: reg.subject,
+        teacherId: chosenTeacher,
+        span,
+        pinned: isD ? { day: 'Wed', period: 8 } : null,
+      }
+      let placed = false
+      const days = isD ? ['Wed'] : DAY_ORDER
+      outer: for (const day of days) {
+        const starts = isD ? [8] : getValidStartPeriodsForDay(ctx, day, span)
+        for (const p of starts) {
+          for (const rm of rooms) {
+            if (board.canPlace(blk, day, p, rm, chosenTeacher)) {
+              board.place(blk, day, p, rm, chosenTeacher)
+              placed = true
+              break outer
+            }
+          }
+        }
+      }
+      if (!placed) unscheduledPeriods += span
+    }
+  }
+
+  const entries = board.toEntries()
+  const durationMs = Math.max(1, Math.round(performance.now() - t0))
+  const audit = validateScheduleResult({ datasets, entries, specialRules })
+
+  return {
+    algorithmTh: 'Baseline Greedy (เรียงตามลำดับไฟล์ ไม่จัดลำดับ MRV / ไม่ซ่อมแซม)',
+    algorithmEn: 'Baseline Sequential Greedy (CSV order, first-fit room, no MRV/repair)',
+    seed,
+    totalRequired: audit.totalRequired,
+    scheduled: entries.length,
+    unscheduled: Math.max(unscheduledPeriods, audit.totalRequired - entries.length),
+    violations: audit.totalViolations,
+    durationMs,
+    roomUtilizationPct: audit.kpi.roomUtilizationPct,
+  }
+}
+
+/**
+ * Main AI Scheduling Engine:
+ * 4-stage Agentic Pipeline (Analyst → Teacher Balancer → CSP/MRV/Best-Fit/Repair → Independent H1-H10 Verifier)
+ * + Live Baseline Greedy comparison on exact same dataset & seed.
+ */
+export function solveScheduleLocally({
+  datasets,
+  specialRules = [],
+  customConstraints = [],
+  seed,
+  includeBaseline = true,
+}) {
+  const tStart = performance.now()
+  const safeSeed = Number.isInteger(seed) && seed >= 0 ? seed : Math.floor(Math.random() * 2147483647)
+  const agentTrace = []
+
+  // Agent 1: Data & Feasibility Analyst
+  const t1 = performance.now()
+  const ctx = buildContext(datasets, specialRules, customConstraints)
+  const totalReqPeriods = ctx.registrations.reduce((s, r) => s + r.totalPeriods, 0)
+  const tightGroups = ctx.groups.filter((g) => {
+    const fittingRooms = ctx.rooms.filter((r) => r.capacity >= g.student_count).length
+    return fittingRooms <= 2
+  })
+  agentTrace.push({
+    agent: 'DataAnalystAgent',
+    roleTh: '1. ตัวแทนวิเคราะห์ข้อมูลและจุดคอขวด (Data & Bottleneck Analyst)',
+    roleEn: '1. Data & Bottleneck Analyst Agent',
+    durationMs: Math.max(1, Math.round(performance.now() - t1)),
+    summaryTh: `พบ ${ctx.groups.length} กลุ่มเรียน, ${ctx.teachers.length} ครู, ${ctx.rooms.length} ห้อง, ลงทะเบียน ${ctx.registrations.length} คู่ (รวม ${totalReqPeriods} คาบ) — ตรวจพบกลุ่มคอขวดความจุห้อง ${tightGroups.length} กลุ่ม`,
+    summaryEn: `Indexed ${ctx.groups.length} groups, ${ctx.teachers.length} teachers, ${ctx.rooms.length} rooms, ${ctx.registrations.length} registrations (${totalReqPeriods} periods); detected ${tightGroups.length} tight-capacity bottleneck group(s).`,
+  })
+
+  // Agent 2 & 3: Teacher Load Balancer + CSP / MRV / Best-Fit / Repair (with multi-restart fallback)
+  const t2 = performance.now()
+  let bestRun = null
+  let attemptsUsed = 0
+  const maxRestarts = 8
+
+  for (let attempt = 0; attempt < maxRestarts; attempt += 1) {
+    attemptsUsed += 1
+    const subSeed = (safeSeed + attempt * 104729) >>> 0
+    const run = attemptSingleRun(ctx, subSeed)
+    if (!bestRun || run.unplacedBlocks.length < bestRun.unplacedBlocks.length) {
+      bestRun = run
+    }
+    if (run.unplacedBlocks.length === 0) break
+  }
+
+  const solverMs = Math.max(1, Math.round(performance.now() - t2))
+  agentTrace.push({
+    agent: 'TeacherBalancerAgent',
+    roleTh: '2. ตัวแทนจัดสรรครูและคุมเพดานภาระสอน (Teacher Load Balancer)',
+    roleEn: '2. Teacher Assignment & Load Balancer Agent',
+    durationMs: Math.max(1, Math.round(solverMs * 0.25)),
+    summaryTh: `ผูกคู่กลุ่ม–วิชาด้วยครูคนเดียวตลอดสัปดาห์ (H10) ตามสิทธิ์ teach.csv (H6) คุมเพดาน ≤ 26 คาบ/สัปดาห์ (H9)${ctx.activeSpecial.has('C') ? ' + ครูที่ปรึกษา HR01 (C)' : ''}${ctx.activeSpecial.has('D') ? ' + แยกครู ACT01 พร้อมกัน (D)' : ''}`,
+    summaryEn: `Assigned single consistent teacher per group-subject (H10) per teach.csv (H6) under 26/wk cap (H9)${ctx.activeSpecial.has('C') ? ' + advisor HR01 (C)' : ''}${ctx.activeSpecial.has('D') ? ' + concurrent ACT01 teachers (D)' : ''}.`,
+  })
+
+  agentTrace.push({
+    agent: 'CspOptimizerAgent',
+    roleTh: '3. ตัวแทนจัดตาราง CSP + MRV + Best-Fit Room + Ejection Repair',
+    roleEn: '3. CSP + MRV + Best-Fit Room + Ejection Repair Agent',
+    durationMs: Math.max(1, Math.round(solverMs * 0.75)),
+    summaryTh: `จัดลำดับกลุ่มที่มีห้องจำกัดและบล็อกยาวก่อน (MRV) เลือกห้องพอดีตัวที่สุด (Best-Fit) ใช้ ${attemptsUsed} รอบ, ซ่อมแซมแบบย้ายชน ${bestRun.repairMoves} ครั้ง — จัดได้ ${bestRun.entries.length}/${totalReqPeriods} คาบ`,
+    summaryEn: `Scheduled bottleneck groups & longest blocks first (MRV) with Best-Fit rooms across ${attemptsUsed} attempt(s) and ${bestRun.repairMoves} repair move(s) — placed ${bestRun.entries.length}/${totalReqPeriods} periods.`,
+  })
+
+  // Agent 4: Independent Post-Schedule H1-H10 & A-E Verifier
+  const t4 = performance.now()
+  const audit = validateScheduleResult({
+    datasets,
+    entries: bestRun.entries,
+    specialRules,
+  })
+  agentTrace.push({
+    agent: 'ScheduleVerifierAgent',
+    roleTh: '4. ตัวแทนตรวจสอบความถูกต้องอิสระ (H1–H10 & เงื่อนไขพิเศษ A–E)',
+    roleEn: '4. Independent Constraint Verifier Agent (H1–H10 & A–E)',
+    durationMs: Math.max(1, Math.round(performance.now() - t4)),
+    summaryTh: audit.passed
+      ? `ผ่านครบทุกข้อบังคับ H1–H10 และเงื่อนไขพิเศษ [${[...ctx.activeSpecial].join(', ') || 'ไม่มี'}] • ข้อขัดแย้ง 0 รายการ • อัตราใช้ห้อง ${audit.kpi.roomUtilizationPct}%`
+      : `ตรวจพบข้อขัดแย้ง ${audit.totalViolations} รายการ และคาบที่จัดไม่ได้ ${audit.totalRequired - audit.totalScheduled} คาบ`,
+    summaryEn: audit.passed
+      ? `Passed 100% of H1–H10 & active special rules [${[...ctx.activeSpecial].join(', ') || 'none'}] • 0 conflicts • Room util ${audit.kpi.roomUtilizationPct}%.`
+      : `Detected ${audit.totalViolations} violation(s) and ${audit.totalRequired - audit.totalScheduled} unscheduled period(s).`,
+  })
+
+  const baselineBenchmark = includeBaseline
+    ? runBaselineGreedy({ datasets, specialRules, customConstraints, seed: safeSeed })
+    : null
+
+  const unscheduled = bestRun.unplacedBlocks.map((b) => ({
+    group_id: b.group.group_id,
+    subject_id: b.subject.subject_id,
+    subject_name: b.subject.subject_name,
+    teacher_id: b.teacherId,
+    periods: b.span,
+  }))
+
+  const durationMs = Math.max(1, Math.round(performance.now() - tStart))
+
+  return {
+    entries: bestRun.entries,
     seed: safeSeed,
     generatedAt: new Date().toISOString(),
-    durationMs: Math.max(12, Math.round(performance.now() - startPerf)),
+    durationMs,
     mode: 'mock',
-    rulesSnapshot: { ...rules },
-    warnings,
+    algorithmTh: 'AI CSP + MRV + Best-Fit Room + Conflict-Directed Repair',
+    algorithmEn: 'AI CSP + MRV + Best-Fit Room + Conflict-Directed Repair',
+    specialRules: [...ctx.activeSpecial],
+    unscheduled,
+    agentTrace,
+    baselineBenchmark,
+    audit,
     stats: {
-      totalRequired: totalRequiredPeriods,
-      scheduled: entries.length,
-      unscheduled: unscheduledPeriods,
-      hardConflicts: 0,
-      ruleScore,
-      morningTheoryRate: totalTheory > 0 ? Math.round((morningTheoryHits / totalTheory) * 100) : 100,
+      totalRequired: audit.totalRequired,
+      scheduled: audit.totalScheduled,
+      unscheduled: Math.max(0, audit.totalRequired - audit.totalScheduled),
+      hardConflicts: audit.totalViolations,
+      roomUtilizationPct: audit.kpi.roomUtilizationPct,
+      ruleScore:
+        audit.totalRequired > 0
+          ? Math.max(
+              0,
+              Math.round((audit.totalScheduled / audit.totalRequired) * 100 - audit.totalViolations * 5),
+            )
+          : 100,
     },
   }
 }
 
 /**
  * Live constraint checker for Interactive Timetable Move Mode.
- * Returns { valid, roomId, reasonTh, reasonEn } for moving `movingEntry` to (targetDay, targetPeriod).
+ * Enforces H2–H9, active Special Rules A–E, and Custom Constraints.
  */
 export function evaluateMoveTarget(entries, movingEntry, targetDay, targetPeriod, workspace) {
   if (!movingEntry) return { valid: false, reasonTh: '', reasonEn: '' }
   const periodNum = Number(targetPeriod)
 
   if (movingEntry.day === targetDay && movingEntry.period === periodNum) {
-    return {
-      valid: false,
-      isOrigin: true,
-      reasonTh: 'คาบเดิมปัจจุบัน',
-      reasonEn: 'Current slot',
-    }
+    return { valid: false, isOrigin: true, reasonTh: 'คาบเดิมปัจจุบัน', reasonEn: 'Current slot' }
   }
 
+  // H2: No lunch break (Period 5) & valid timeslot
+  if (periodNum === 5) {
+    return { valid: false, reasonTh: 'ห้ามจัดคาบที่ 5 (พักกลางวัน H2)', reasonEn: 'Period 5 is lunch break (H2)' }
+  }
+  const ts = (workspace.datasets?.timeslot || []).find(
+    (t) => String(t.day).trim() === targetDay && Number(t.period) === periodNum,
+  )
+  if (!ts) {
+    return { valid: false, reasonTh: 'ไม่มีช่วงเวลานี้ใน timeslot.csv (H2)', reasonEn: 'Slot not in timeslot.csv (H2)' }
+  }
+
+  const activeSpecial = new Set(workspace.specialRules || [])
   const others = (entries || []).filter((e) => e.id !== movingEntry.id)
-  const atTarget = others.filter((e) => e.day === targetDay && e.period === periodNum)
+  const atTarget = others.filter((e) => e.day === targetDay && Number(e.period) === periodNum)
 
-  const groupConflict = atTarget.find((e) => e.group_id === movingEntry.group_id)
-  if (groupConflict) {
+  // Special B: Leader Tue P8
+  if (activeSpecial.has('B') && movingEntry.teacher_role === 'Leader' && targetDay === 'Tue' && periodNum === 8) {
     return {
       valid: false,
-      reasonTh: `กลุ่ม ${movingEntry.group_id} ติดเรียนวิชา ${groupConflict.subject_id}`,
-      reasonEn: `Group ${movingEntry.group_id} already has ${groupConflict.subject_id}`,
+      reasonTh: 'ครูตำแหน่ง Leader ห้ามสอนวันอังคาร คาบ 8 (เงื่อนไขพิเศษ B)',
+      reasonEn: 'Leader cannot teach on Tue P8 (Special Rule B)',
     }
   }
 
-  const teacherConflict = atTarget.find((e) => e.teacher_id === movingEntry.teacher_id)
-  if (teacherConflict) {
+  // Special D: ACT01 locked to Wed P8-9
+  if (activeSpecial.has('D') && movingEntry.subject_id === 'ACT01' && !(targetDay === 'Wed' && (periodNum === 8 || periodNum === 9))) {
     return {
       valid: false,
-      reasonTh: `${movingEntry.teacher_name} ติดสอนกลุ่ม ${teacherConflict.group_id}`,
-      reasonEn: `${movingEntry.teacher_name} is teaching group ${teacherConflict.group_id}`,
+      reasonTh: 'ACT01 ต้องอยู่วันพุธ คาบ 8–9 (เงื่อนไขพิเศษ D)',
+      reasonEn: 'ACT01 must stay on Wed P8–9 (Special Rule D)',
     }
   }
 
-  // Check custom constraints
-  const enabledConstraints = (workspace.customConstraints || []).filter((c) => c.enabled)
-  const groupDayExisting = others.filter(
-    (e) => e.group_id === movingEntry.group_id && e.day === targetDay,
-  ).length
-
-  const ccCheck = isBlockedByCustom(enabledConstraints, {
-    teacherId: movingEntry.teacher_id,
-    roomId: movingEntry.room_id,
-    groupId: movingEntry.group_id,
-    day: targetDay,
-    period: periodNum,
-    groupDailyCount: groupDayExisting,
-  })
-  if (ccCheck.blocked) {
-    return { valid: false, reasonTh: ccCheck.reasonTh, reasonEn: ccCheck.reasonEn }
-  }
-
-  // Lunch break guard if active
-  if (workspace.rules?.lunchBreak && periodNum === 5) {
+  // H3: Group clash & <= 8/day
+  const groupClash = atTarget.find((e) => e.group_id === movingEntry.group_id)
+  if (groupClash) {
     return {
       valid: false,
-      reasonTh: 'คาบพักกลางวัน (กฎพักเที่ยงเปิดอยู่)',
-      reasonEn: 'Lunch break slot (lunch rule enabled)',
+      reasonTh: `กลุ่ม ${movingEntry.group_id} ติดเรียนวิชา ${groupClash.subject_id} (H3)`,
+      reasonEn: `Group ${movingEntry.group_id} already has ${groupClash.subject_id} (H3)`,
+    }
+  }
+  const groupDayExisting = others.filter((e) => e.group_id === movingEntry.group_id && e.day === targetDay).length
+  if (groupDayExisting + 1 > 8) {
+    return {
+      valid: false,
+      reasonTh: `กลุ่ม ${movingEntry.group_id} จะเกิน 8 คาบในวัน${targetDay} (H3)`,
+      reasonEn: `Group ${movingEntry.group_id} would exceed 8 periods/day (H3)`,
     }
   }
 
-  // Check room availability; if current room is occupied, search for a free compatible room
-  const roomConflict = atTarget.find((e) => e.room_id === movingEntry.room_id)
-  if (!roomConflict) {
+  // H4 & H9: Teacher clash & <= 6/day
+  const teacherClash = atTarget.find((e) => e.teacher_id === movingEntry.teacher_id)
+  if (teacherClash) {
+    return {
+      valid: false,
+      reasonTh: `ครู ${movingEntry.teacher_id} ติดสอนกลุ่ม ${teacherClash.group_id} (H4)`,
+      reasonEn: `Teacher ${movingEntry.teacher_id} is teaching ${teacherClash.group_id} (H4)`,
+    }
+  }
+  const teacherDayExisting = others.filter((e) => e.teacher_id === movingEntry.teacher_id && e.day === targetDay).length
+  if (teacherDayExisting + 1 > 6) {
+    return {
+      valid: false,
+      reasonTh: `ครู ${movingEntry.teacher_id} จะสอนเกิน 6 คาบในวัน${targetDay} (H9)`,
+      reasonEn: `Teacher ${movingEntry.teacher_id} would exceed 6 periods/day (H9)`,
+    }
+  }
+
+  // Custom constraints
+  const enabledCustom = (workspace.customConstraints || []).filter((c) => c.enabled)
+  if (
+    isCustomBlocked(enabledCustom, {
+      teacherId: movingEntry.teacher_id,
+      roomId: movingEntry.room_id,
+      groupId: movingEntry.group_id,
+      day: targetDay,
+      period: periodNum,
+      groupDayLoadAfter: groupDayExisting + 1,
+    })
+  ) {
+    return {
+      valid: false,
+      reasonTh: 'ติดเงื่อนไขกำหนดเอง (Custom Constraint)',
+      reasonEn: 'Blocked by Custom Constraint',
+    }
+  }
+
+  // H5, H7, Special A: Room availability & fit
+  const roomClash = atTarget.find((e) => e.room_id === movingEntry.room_id)
+  if (!roomClash) {
     return {
       valid: true,
       roomId: movingEntry.room_id,
+      timeslotId: String(ts.timeslot_id).trim(),
       reasonTh: `ย้ายได้ (ใช้ห้องเดิม ${movingEntry.room_id})`,
       reasonEn: `Valid slot (keeps room ${movingEntry.room_id})`,
     }
   }
 
-  const busyRoomIds = new Set(atTarget.map((e) => e.room_id))
-  const group = (workspace.datasets?.student_group || []).find((g) => g.group_id === movingEntry.group_id)
-  const studentCount = Number(group?.student_count) || 0
-  const altRoom = (workspace.datasets?.room || []).find(
-    (r) =>
-      !busyRoomIds.has(r.room_id) &&
-      r.room_type === movingEntry.room_type &&
-      Number(r.capacity) >= studentCount,
-  )
+  const busyRooms = new Set(atTarget.map((e) => e.room_id))
+  const grp = (workspace.datasets?.student_group || []).find((g) => String(g.group_id).trim() === movingEntry.group_id)
+  const subj = (workspace.datasets?.subject || []).find((s) => String(s.subject_id).trim() === movingEntry.subject_id)
+  const stuCnt = Number(grp?.student_count) || 0
+  const reqType = subj ? getRequiredRoomType({ ...subj, practice: Number(subj.practice) || 0 }, activeSpecial) : null
+
+  const altRoom = (workspace.datasets?.room || [])
+    .filter((r) => !busyRooms.has(String(r.room_id).trim()) && Number(r.capacity) >= stuCnt && (!reqType || String(r.room_type).trim() === reqType))
+    .sort((a, b) => Number(a.capacity) - Number(b.capacity))[0]
 
   if (altRoom) {
+    const altId = String(altRoom.room_id).trim()
     return {
       valid: true,
-      roomId: altRoom.room_id,
-      reasonTh: `ย้ายได้ (สลับไปห้องว่าง ${altRoom.room_id})`,
-      reasonEn: `Valid slot (switches to free room ${altRoom.room_id})`,
+      roomId: altId,
+      timeslotId: String(ts.timeslot_id).trim(),
+      reasonTh: `ย้ายได้ (สลับไปห้องว่าง ${altId})`,
+      reasonEn: `Valid slot (switches to free room ${altId})`,
     }
   }
 
   return {
     valid: false,
-    reasonTh: `ห้อง ${movingEntry.room_id} ไม่ว่างและไม่มีห้องประเภทเดียวกันว่าง`,
-    reasonEn: `Room ${movingEntry.room_id} is occupied and no matching alternative room is free`,
+    reasonTh: `ห้อง ${movingEntry.room_id} ไม่ว่างและไม่มีห้องทดแทนที่จุพอ (H5/H7)`,
+    reasonEn: `Room ${movingEntry.room_id} occupied and no fitting alternative room available (H5/H7)`,
   }
 }

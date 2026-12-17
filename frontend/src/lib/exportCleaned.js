@@ -1,9 +1,9 @@
 import JSZip from 'jszip'
-import { toUtf8BomCsv, triggerBlobDownload } from './csv'
-import { DATASET_ORDER, DATASET_SCHEMAS } from './schemas'
+import { toUtf8BomCsv, triggerBlobDownload } from './csv.js'
+import { DATASET_ORDER, DATASET_SCHEMAS } from './schemas.js'
 
 /**
- * Package all 6 cleaned CSV datasets (UTF-8 BOM) plus CLEANSING_LOG.csv into cleaned-data.zip.
+ * Package all 7 cleaned CSV datasets plus CLEANSING_LOG.csv into cleaned-data.zip.
  */
 export async function downloadCleanedDataZip(datasets, cleansingLog = []) {
   const zip = new JSZip()
