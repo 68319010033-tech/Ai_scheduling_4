@@ -29,11 +29,11 @@ const summary = computed(() => ws.validationReport.summary)
 const nextStep = computed(() => {
   if (!ws.isAllDatasetsLoaded) {
     return {
-      chip: tr('ขั้นตอนที่ 1 • นำเข้าไฟล์ข้อมูล 7 ตาราง', 'Step 1 • Upload All 7 CSV Files'),
-      title: tr('เริ่มต้นด้วยการนำเข้าชุดข้อมูล 7 ไฟล์ CSV', 'Start by importing your 7 CSV datasets'),
+      chip: tr('ขั้นตอนที่ 1 • นำเข้าข้อมูล', 'Step 1 • Import data'),
+      title: tr('เริ่มต้นด้วยการนำเข้าข้อมูล 7 ตาราง', 'Start by importing your 7 tables'),
       desc: tr(
-        'รองรับ teacher, room, student_group, teach, timeslot, register และ subject หรือเลือกโหลดชุดตัวอย่าง เล็ก–กลาง–ใหญ่',
-        'Supports teacher, room, student_group, teach, timeslot, register, and subject, or load a Small/Medium/Large sample.',
+        'เลือก CSV 7 ไฟล์ หรืออัปโหลด Excel, ZIP หรือ JSON หนึ่งไฟล์เมื่อเข้าสู่ระบบออนไลน์',
+        'Choose 7 CSV files or sign in online to upload one Excel, ZIP or JSON file.',
       ),
       primaryLabel: tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload'),
       primaryTo: '/upload',
@@ -104,7 +104,7 @@ const workflowSteps = computed(() => {
       num: 1,
       to: '/upload',
       icon: UploadCloud,
-      title: tr('นำเข้าไฟล์ข้อมูล 7 ตาราง CSV', 'Upload 7 CSV Data Files'),
+      title: tr('นำเข้าข้อมูล 7 ตาราง', 'Import 7 tables'),
       desc: tr('ตรวจหัวตารางอัตโนมัติ พร้อมชุดตัวอย่างเล็ก–กลาง–ใหญ่', 'Auto-detect headers + Small/Medium/Large sample datasets'),
       status: s1Done ? 'done' : 'current',
     },
@@ -240,7 +240,7 @@ function statusBadgeLabel(status) {
     <!-- 4-Column KPI Grid -->
     <section class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
       <div class="metric">
-        <p class="text-xs font-semibold text-slate-500">{{ tr('ไฟล์ที่นำเข้าแล้ว', 'Loaded CSV Files') }}</p>
+        <p class="text-xs font-semibold text-slate-500">{{ tr('ตารางที่นำเข้าแล้ว', 'Tables imported') }}</p>
         <p class="metric-value text-primary-900">
           {{ ws.loadedDatasetCount }}<span class="text-lg font-semibold text-slate-400">/{{ DATASET_ORDER.length }}</span>
         </p>
@@ -303,7 +303,7 @@ function statusBadgeLabel(status) {
       <div class="card">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <p class="section-label">{{ tr('ความพร้อมข้อมูล 7 ไฟล์', '7-FILE DATA READINESS') }}</p>
+            <p class="section-label">{{ tr('ความพร้อมข้อมูล 7 ตาราง', '7-TABLE DATA READINESS') }}</p>
             <h2 class="mt-0.5 text-lg font-bold">
               {{ tr('สถานะไฟล์ข้อมูลทั้ง 7 ตาราง', 'Status of All 7 Data Files') }}
             </h2>

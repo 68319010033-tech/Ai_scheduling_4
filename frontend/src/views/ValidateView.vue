@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertTriangle,
@@ -8,14 +8,18 @@ import {
   CheckCircle2,
   Cloud,
   Download,
+  Eye,
   History,
   Loader2,
   Plus,
   Sparkles,
   Trash2,
   Undo2,
-  Wand2,
 } from 'lucide-vue-next'
+import AutoFixPreviewModal from '../components/AutoFixPreviewModal.vue'
+import CleaningChanges from '../components/CleaningChanges.vue'
+import { applyIssueFix, executeSafeAutoFixAll } from '../lib/autoCorrect'
+import { markWhitespace, trimMethod } from '../lib/cleaningPreview'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { downloadCleanedDataZip } from '../lib/exportCleaned'
 import { tr } from '../lib/preferences'
@@ -30,9 +34,13 @@ const ws = useWorkspaceStore()
 const syncingToBackend = ref(false)
 
 const activeTab = ref('teacher')
-const highlightedCell = ref(null)
+const highlightedCell = shallowRef(null)
 const showAuditLog = ref(false)
 const showGroupSummary = ref(false)
+const preview = shallowRef(null)
+const showHistory = ref(false)
+const history = computed(() => [...ws.cleansingLog].reverse())
+const inspector = ref(null)
 const modalRef = ref(null)
 const bannerMessage = ref('')
 
@@ -53,45 +61,40 @@ function getCellIssue(rowIndex, col) {
   return issueCellMap.value.get(`${rowIndex}:${col}`) || null
 }
 
-function jumpToIssue(issue) {
+async function jumpToIssue(issue) {
   activeTab.value = issue.table
-  highlightedCell.value = { table: issue.table, row: issue.row, field: issue.field }
+  const cell = { table: issue.table, row: issue.row, field: issue.field }
+  highlightedCell.value = cell
+  await nextTick()
+  const input = inspector.value?.querySelector(`[data-cell="${issue.row}:${issue.field}"]`)
+  input?.scrollIntoView({ block: 'center', inline: 'center' })
+  input?.focus({ preventScroll: true })
   setTimeout(() => {
-    highlightedCell.value = null
+    if (highlightedCell.value === cell) highlightedCell.value = null
   }, 3000)
 }
 
-function handleAutoFixSingle(issue) {
-  const ok = ws.applySingleAutoFix(issue)
-  if (ok) {
-    bannerMessage.value = tr(
-      `แก้ไขรายการใน ${DATASET_SCHEMAS[issue.table].fileName} แถวที่ ${issue.row + 1} และบันทึกใน CLEANSING_LOG เรียบร้อยแล้ว`,
-      `Fixed ${DATASET_SCHEMAS[issue.table].fileName} row ${issue.row + 1} and recorded in CLEANSING_LOG.`,
-    )
-  }
+function openFixPreview(issue = null) {
+  const entries = issue
+    ? [applyIssueFix(ws.datasets, issue).logEntry].filter(Boolean)
+    : executeSafeAutoFixAll(ws.datasets).logs
+  if (entries.length) preview.value = { issue, entries, datasets: ws.datasets }
 }
 
-async function handleAutoFixAll() {
-  const count = ws.validationReport.autoCount
-  if (count === 0) return
-  const confirmed = await modalRef.value?.ask(
-    tr(
-      `ระบบจะทำความสะอาดข้อมูลอัตโนมัติ ${count} รายการ โดยตัดช่องว่างส่วนเกินหน้า/หลังและลบแถวที่ซ้ำกันทุกช่อง (ไม่แก้ไขเนื้อหาข้อมูลจริง) พร้อมบันทึกประวัติและสามารถกดย้อนกลับได้`,
-      `Apply safe automatic cleaning (${count} items): trim leading/trailing spaces first, then remove exact duplicates/blank rows bottom-up without altering factual data. Recorded with full Undo.`,
-    ),
-    tr('ทำความสะอาดข้อมูลทั้งหมด', 'Clean All Automatically'),
-    { title: tr('ยืนยันการทำความสะอาดข้อมูลอัตโนมัติ', 'Confirm Automatic Data Cleaning') },
-  )
-  if (!confirmed) return
-  const fixed = ws.runAutoFixAll()
-  bannerMessage.value = tr(
-    `ทำความสะอาดอัตโนมัติสำเร็จ ${fixed} รายการ (บันทึกใน CLEANSING_LOG แล้ว สามารถโหลด Cleaned ZIP หรือกด Undo ได้)`,
-    `Safely cleaned ${fixed} formatting issue(s) (logged in CLEANSING_LOG; Cleaned ZIP & Undo ready).`,
-  )
+function confirmFix() {
+  const { issue, datasets } = preview.value
+  preview.value = null
+  if (datasets !== ws.datasets) {
+    bannerMessage.value = tr('ข้อมูลเปลี่ยนไป กรุณาเปิดพรีวิวอีกครั้ง', 'Data changed. Please preview again.')
+    return
+  }
+  const count = issue ? Number(ws.applySingleAutoFix(issue)) : ws.runAutoFixAll()
+  bannerMessage.value = tr(`แก้ไขแล้ว ${count} รายการ`, `Changes applied: ${count}`)
 }
 
 function handleUndo() {
   if (ws.undoDatasetEdit()) {
+    if (!ws.cleansingLog.length) showHistory.value = false
     bannerMessage.value = tr('ย้อนกลับการแก้ไขล่าสุดเรียบร้อยแล้ว', 'Reverted the latest edit.')
   }
 }
@@ -147,8 +150,8 @@ async function handleDownloadBackendLog() {
       :title="tr('ตรวจสอบคุณภาพและทำความสะอาดข้อมูล', 'Data Quality Check & Cleaning')"
       :description="
         tr(
-          'ตรวจสอบความครบถ้วน ข้อมูลซ้ำ และความเชื่อมโยงข้ามไฟล์ ระบบจะช่วยแก้ไขอัตโนมัติเฉพาะช่องว่างส่วนเกินและแถวซ้ำ พร้อมบันทึกประวัติการแก้ไขทุกครั้ง',
-          'Validates all 7 tables, cross-file references, and feasibility. Safely auto-fixes whitespace and exact duplicates with a full edit log.',
+          'ตรวจข้อมูลทั้ง 7 ตาราง พรีวิวการตัดช่องว่างส่วนเกิน การลบแถวซ้ำและแถวว่างก่อนยืนยัน แล้วดูประวัติการแก้ไขได้ทุกจุด',
+          'Check all 7 tables. Preview whitespace trims, exact duplicates and blank rows before applying changes, then review the edit history.',
         )
       "
     >
@@ -188,14 +191,14 @@ async function handleDownloadBackendLog() {
         type="button"
         class="btn"
         :disabled="ws.validationReport.autoCount === 0"
-        @click="handleAutoFixAll"
+        @click="openFixPreview()"
       >
-        <Wand2 class="size-4" />
+        <Eye class="size-4" />
         <span>
           {{
             tr(
-              `ให้ระบบแก้ทั้งหมด (${ws.validationReport.autoCount})`,
-              `Auto-Fix All (${ws.validationReport.autoCount})`,
+              `พรีวิวก่อนแก้ไข (${ws.validationReport.autoCount})`,
+              `Preview fixes (${ws.validationReport.autoCount})`,
             )
           }}
         </span>
@@ -206,7 +209,7 @@ async function handleDownloadBackendLog() {
     <div v-if="ws.loadedDatasetCount === 0" class="empty-state">
       <p class="text-base font-bold text-slate-800">{{ tr('ยังไม่มีข้อมูลสำหรับตรวจสอบ', 'No datasets loaded yet') }}</p>
       <p class="mt-1 text-sm text-slate-600">
-        {{ tr('นำเข้าไฟล์ CSV ทั้ง 7 ตาราง หรือโหลดชุดตัวอย่างเพื่อทดลองตรวจสอบและล้างข้อมูล', 'Upload all 7 CSV files or load a sample dataset to try data validation.') }}
+        {{ tr('นำเข้าข้อมูลทั้ง 7 ตาราง หรือโหลดชุดตัวอย่างเพื่อทดลองตรวจสอบและล้างข้อมูล', 'Upload all 7 tables or load a sample dataset to try data validation.') }}
       </p>
       <div class="mt-4 flex flex-wrap justify-center gap-2">
         <button type="button" class="btn-ghost" @click="router.push('/upload')">
@@ -226,12 +229,23 @@ async function handleDownloadBackendLog() {
     <template v-else>
       <div
         v-if="bannerMessage"
-        class="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
+        class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
       >
-        <span>{{ bannerMessage }}</span>
-        <button type="button" class="cursor-pointer text-xs font-bold underline" @click="bannerMessage = ''">
-          {{ tr('ปิด', 'Dismiss') }}
-        </button>
+        <span role="status">{{ bannerMessage }}</span>
+        <div class="flex items-center gap-2">
+          <button
+            v-if="ws.cleansingLog.length > 0"
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-primary-700 hover:bg-emerald-100"
+            @click="showHistory = true"
+          >
+            <Eye class="size-3.5" />
+            <span>{{ tr(`ดูสิ่งที่แก้ไข (${ws.cleansingLog.length})`, `View changes (${ws.cleansingLog.length})`) }}</span>
+          </button>
+          <button type="button" class="cursor-pointer text-xs font-bold underline" @click="bannerMessage = ''">
+            {{ tr('ปิด', 'Dismiss') }}
+          </button>
+        </div>
       </div>
 
       <!-- KPI Summary Row -->
@@ -265,8 +279,11 @@ async function handleDownloadBackendLog() {
         <div class="metric">
           <p class="text-xs font-semibold text-slate-500">{{ tr('บันทึก CLEANSING_LOG', 'Audit Log Entries') }}</p>
           <p class="metric-value text-primary-900">{{ ws.cleansingLog.length }}</p>
-          <p class="mt-1 text-xs text-slate-500">
-            {{ tr('พร้อมส่งออกเป็น CLEANSING_LOG.csv', 'Exportable in cleaned-data.zip') }}
+          <button v-if="history.length" type="button" class="mt-1 cursor-pointer text-sm font-semibold text-primary-700 underline underline-offset-4" @click="showHistory = true">
+            {{ tr('ดูก่อนและหลังแก้ไข', 'Review changes') }}
+          </button>
+          <p v-else class="mt-1 text-xs text-slate-500">
+            {{ tr('ยังไม่มีรายการแก้ไข', 'No edits yet') }}
           </p>
         </div>
       </section>
@@ -316,23 +333,16 @@ async function handleDownloadBackendLog() {
 
       <!-- Issues Panel -->
       <section v-if="ws.validationReport.totalCount > 0" class="mt-5 grid gap-4 xl:grid-cols-2">
-        <!-- Rule 4.2 Auto-Fixable -->
+        <!-- Safe Auto-Fixable Panel -->
         <div class="card">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p class="section-label">{{ tr('แก้ไขอัตโนมัติได้อย่างปลอดภัย', 'SAFE AUTO-FIXABLE') }}</p>
-              <h2 class="mt-0.5 text-base font-bold">
-                {{ tr(`ตัดช่องว่าง & ลบแถวซ้ำทุกช่อง (${ws.validationReport.autoCount})`, `Whitespace & Exact Duplicates (${ws.validationReport.autoCount})`) }}
+              <h2 class="text-base font-bold">
+                {{ tr(`แก้ไขอัตโนมัติได้ (${ws.validationReport.autoCount})`, `Automatic fixes (${ws.validationReport.autoCount})`) }}
               </h2>
             </div>
-            <button
-              v-if="ws.validationReport.autoCount > 0"
-              type="button"
-              class="btn min-h-9 rounded-xl px-3 py-1.5 text-xs"
-              @click="handleAutoFixAll"
-            >
-              <Wand2 class="size-3.5" />
-              <span>{{ tr('แก้ทั้งหมด', 'Fix All') }}</span>
+            <button v-if="ws.validationReport.autoCount" type="button" class="btn" @click="openFixPreview()">
+              <Eye class="size-4" />{{ tr('พรีวิวทั้งหมด', 'Preview all') }}
             </button>
           </div>
 
@@ -340,32 +350,54 @@ async function handleDownloadBackendLog() {
             {{ tr('ไม่มีรายการช่องว่างหรือแถวซ้ำคงเหลือแล้ว', 'No remaining whitespace or exact duplicate issues.') }}
           </p>
 
-          <ul v-else class="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
+          <ul v-else class="mt-3 max-h-80 space-y-2.5 overflow-y-auto pr-1">
             <li
               v-for="issue in ws.validationReport.autoIssues"
               :key="issue.id"
               class="flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3"
             >
-              <div class="min-w-0 text-xs">
-                <p class="font-bold text-slate-800">
-                  {{ DATASET_SCHEMAS[issue.table].fileName }}
-                  • {{ tr(`แถว ${issue.row + 1}`, `Row ${issue.row + 1}`) }}
-                  • <span class="font-mono">{{ issue.field }}</span>
+              <div class="min-w-0 flex-1 text-xs">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-bold text-slate-800">
+                    {{ DATASET_SCHEMAS[issue.table].fileName }}
+                    • {{ tr(`แถว ${issue.row + 1}`, `Row ${issue.row + 1}`) }}
+                    <span v-if="issue.fixType === 'trim'" class="font-mono"> • {{ issue.field }}</span>
+                  </span>
+                </div>
+                <p v-if="issue.fixType === 'trim'" class="mt-1 text-slate-600">
+                  {{ trimMethod(issue.currentValue) }}
                 </p>
-                <p class="mt-0.5 text-slate-600">{{ tr(issue.messageTh, issue.messageEn) }}</p>
-                <p v-if="issue.suggestedValue !== null" class="mt-1 font-mono text-[11px]">
-                  <span class="rounded bg-red-50 px-1.5 py-0.5 text-red-700">"{{ issue.currentValue }}"</span>
-                  →
-                  <span class="rounded bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800">"{{ issue.suggestedValue }}"</span>
-                </p>
+                <p v-else class="mt-1 text-slate-600">{{ tr(issue.messageTh, issue.messageEn) }}</p>
+                <div class="mt-1.5 flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
+                  <span class="rounded bg-red-50 px-1.5 py-0.5 font-mono whitespace-pre-wrap text-red-800">{{ issue.fixType === 'trim'
+                    ? markWhitespace(issue.currentValue)
+                    : issue.rowSummary || tr('(แถวว่าง)', '(blank row)') }}</span>
+                  <ArrowRight class="size-3.5 text-slate-500" />
+                  <span class="rounded bg-emerald-100 px-1.5 py-0.5 font-medium whitespace-pre-wrap text-emerald-800">{{ issue.fixType === 'trim'
+                    ? issue.suggestedValue || tr('(ค่าว่าง)', '(empty)')
+                    : issue.duplicateOfRow
+                      ? tr(`ลบแถวนี้ เก็บแถว ${issue.duplicateOfRow}`, `Remove this row, keep row ${issue.duplicateOfRow}`)
+                      : tr('ลบแถวว่าง', 'Remove blank row') }}</span>
+                </div>
               </div>
-              <button
-                type="button"
-                class="btn-ghost min-h-8 shrink-0 rounded-lg px-2.5 py-1 text-xs"
-                @click="handleAutoFixSingle(issue)"
-              >
-                {{ tr('แก้', 'Fix') }}
-              </button>
+              <div class="flex shrink-0 flex-col gap-2 sm:flex-row">
+                <button
+                  type="button"
+                  :aria-label="tr('ดูตำแหน่งในตาราง', 'Locate in table')"
+                  class="btn-ghost min-h-8 rounded-lg px-2 py-1 text-xs"
+                  :title="tr('ดูตำแหน่งในตาราง', 'Locate in table')"
+                  @click="jumpToIssue(issue)"
+                >
+                  <Eye class="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  class="btn-ghost min-h-8 rounded-lg px-2.5 py-1 text-xs"
+                  @click="openFixPreview(issue)"
+                >
+                  {{ tr('พรีวิว', 'Preview') }}
+                </button>
+              </div>
             </li>
           </ul>
         </div>
@@ -420,7 +452,7 @@ async function handleDownloadBackendLog() {
           <div class="icon-tile !bg-white"><CheckCircle2 class="size-5" /></div>
           <div>
             <p class="text-sm font-bold text-emerald-950">
-              {{ tr('ข้อมูลทั้ง 7 ไฟล์สะอาดและผ่านการตรวจสอบครบ 100%', 'All 7 CSV datasets passed quality audit with 0 issues') }}
+              {{ tr('ข้อมูลทั้ง 7 ตารางสะอาดและผ่านการตรวจสอบครบ 100%', 'All 7 tables passed quality audit with 0 issues') }}
             </p>
             <p class="text-xs text-slate-600">
               {{ tr(`พร้อมประมวลผลจัดตาราง ${summary.totalRequiredPeriods} คาบตามเงื่อนไขที่กำหนด`, `Ready to schedule ${summary.totalRequiredPeriods} periods with your selected rules.`) }}
@@ -466,7 +498,7 @@ async function handleDownloadBackendLog() {
           </button>
         </div>
 
-        <div class="mt-4 max-h-[420px] overflow-auto rounded-xl border border-slate-200">
+        <div ref="inspector" class="mt-4 max-h-[420px] overflow-auto rounded-xl border border-slate-200">
           <table class="w-full border-collapse text-left text-xs font-table">
             <thead class="sticky top-0 bg-slate-50 text-slate-600">
               <tr>
@@ -492,6 +524,7 @@ async function handleDownloadBackendLog() {
                   <input
                     type="text"
                     :value="row[col]"
+                    :data-cell="`${rIdx}:${col}`"
                     :aria-label="`${activeTab} row ${rIdx + 1} ${col}`"
                     class="w-full min-w-[92px] rounded-lg border px-2 py-1 text-xs transition-colors"
                     :class="[
@@ -533,47 +566,23 @@ async function handleDownloadBackendLog() {
 
       <!-- Cleansing Audit Log -->
       <section class="card mt-5">
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2.5">
             <History class="size-4 text-primary-700" />
             <h2 class="text-sm font-bold">
-              {{ tr(`บันทึกการแก้ไขข้อมูล (CLEANSING_LOG.csv • ${ws.cleansingLog.length} รายการ)`, `Cleansing Audit Log (${ws.cleansingLog.length} entries)`) }}
+              {{ tr(`ประวัติการแก้ไขข้อมูล (${ws.cleansingLog.length} รายการ)`, `Data Cleaning History (${ws.cleansingLog.length} entries)`) }}
             </h2>
           </div>
-          <button type="button" class="btn-ghost min-h-8 rounded-xl px-3 py-1 text-xs" @click="showAuditLog = !showAuditLog">
-            {{ showAuditLog ? tr('ซ่อนบันทึก', 'Hide Log') : tr('แสดงบันทึก', 'Show Log') }}
-          </button>
+          <div v-if="history.length" class="flex flex-wrap gap-2">
+            <button type="button" class="btn-ghost" @click="showHistory = true">
+              <Eye class="size-4" />{{ tr('ดูก่อนและหลังแก้ไข', 'Review changes') }}
+            </button>
+            <button type="button" class="btn-ghost" :aria-expanded="showAuditLog" @click="showAuditLog = !showAuditLog">
+              {{ showAuditLog ? tr('ซ่อนตารางบันทึก', 'Hide table') : tr('แสดงตารางบันทึก', 'Show table') }}
+            </button>
+          </div>
         </div>
-
-        <div v-if="showAuditLog" class="mt-3 overflow-x-auto rounded-xl border border-slate-200">
-          <table class="w-full border-collapse text-left text-xs font-table">
-            <thead class="bg-slate-50 text-slate-600">
-              <tr>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('แหล่งที่มา', 'Source') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('ไฟล์', 'File') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('แถว / คอลัมน์', 'Row / Field') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('เดิม', 'Before') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('ใหม่', 'After') }}</th>
-                <th class="border-b border-slate-200 px-3 py-2">{{ tr('รหัส', 'Reason') }}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              <tr v-if="ws.cleansingLog.length === 0">
-                <td colspan="6" class="px-4 py-6 text-center text-slate-500">
-                  {{ tr('ยังไม่มีรายการแก้ไขข้อมูล', 'No cleansing edits recorded yet.') }}
-                </td>
-              </tr>
-              <tr v-for="(entry, idx) in [...ws.cleansingLog].reverse()" :key="idx">
-                <td class="px-3 py-2 font-mono">{{ entry.source }}</td>
-                <td class="px-3 py-2 font-mono">{{ entry.table }}.csv</td>
-                <td class="px-3 py-2 font-mono">#{{ entry.row }} • {{ entry.field }}</td>
-                <td class="max-w-[200px] truncate px-3 py-2 text-red-700">{{ entry.before }}</td>
-                <td class="max-w-[200px] truncate px-3 py-2 font-semibold text-emerald-700">{{ entry.after }}</td>
-                <td class="px-3 py-2 font-mono">{{ entry.reason }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <CleaningChanges v-if="showAuditLog && history.length" class="mt-4" :entries="history" />
       </section>
 
       <!-- Action Bar -->
@@ -582,12 +591,12 @@ async function handleDownloadBackendLog() {
           <p class="text-sm font-bold text-slate-800">
             {{
               ws.isReadyToGenerate
-                ? tr('ข้อมูลครบ 7 ไฟล์และสะอาดพร้อมจัดตารางแล้ว', 'All 7 files are clean and ready for AI scheduling')
+                ? tr('ข้อมูลครบ 7 ตารางและสะอาดพร้อมจัดตารางแล้ว', 'All 7 tables are clean and ready for AI scheduling')
                 : tr('กรุณาแก้รายการที่เหลือให้เรียบร้อยก่อนจัดตาราง', 'Resolve remaining validation items before scheduling')
             }}
           </p>
           <p class="text-xs text-slate-600">
-            {{ tr(`นำเข้าครบ ${ws.loadedDatasetCount}/${DATASET_ORDER.length} ไฟล์ • คงเหลือปัญหา ${ws.validationReport.totalCount} รายการ`, `Files ${ws.loadedDatasetCount}/${DATASET_ORDER.length} • Remaining issues: ${ws.validationReport.totalCount}`) }}
+            {{ tr(`นำเข้าครบ ${ws.loadedDatasetCount}/${DATASET_ORDER.length} ตาราง • คงเหลือปัญหา ${ws.validationReport.totalCount} รายการ`, `Tables ${ws.loadedDatasetCount}/${DATASET_ORDER.length} • Remaining issues: ${ws.validationReport.totalCount}`) }}
           </p>
         </div>
 
@@ -598,6 +607,24 @@ async function handleDownloadBackendLog() {
       </div>
     </template>
 
+    <AutoFixPreviewModal
+      v-if="preview"
+      :title="tr('พรีวิวก่อนแก้ไข', 'Preview fixes')"
+      :entries="preview.entries"
+      :confirm-label="preview.issue
+        ? tr('ยืนยันแก้ไขรายการนี้', 'Apply this change')
+        : tr(`ยืนยันแก้ทั้งหมด (${preview.entries.length})`, `Apply all changes (${preview.entries.length})`)"
+      @confirm="confirmFix"
+      @close="preview = null"
+    />
+    <AutoFixPreviewModal
+      v-if="showHistory"
+      :title="tr(`ประวัติการแก้ไข (${history.length})`, `Change history (${history.length})`)"
+      :entries="history"
+      :can-undo="ws.undoStack.length > 0"
+      @undo="handleUndo"
+      @close="showHistory = false"
+    />
     <ActionModal ref="modalRef" />
   </div>
 </template>

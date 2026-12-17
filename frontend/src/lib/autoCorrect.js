@@ -12,7 +12,10 @@ function cloneDatasets(datasets) {
  * Apply a single Rule-4.2-compliant fix (whitespace trim or exact duplicate/blank row deletion).
  */
 export function applyIssueFix(datasets, issue) {
-  const next = cloneDatasets(datasets)
+  return applyToCopy(cloneDatasets(datasets), issue)
+}
+
+function applyToCopy(next, issue) {
   const tableRows = next[issue.table]
   if (!tableRows || issue.row < 0 || issue.row >= tableRows.length) {
     return { datasets: next, logEntry: null }
@@ -31,6 +34,7 @@ export function applyIssueFix(datasets, issue) {
         row: issue.row + 1,
         field: '(row)',
         before: JSON.stringify(removed),
+        ...(issue.duplicateOfRow ? { duplicateOfRow: issue.duplicateOfRow } : {}),
         after: '(deleted)',
         reason: issue.code,
       },
@@ -65,44 +69,20 @@ export function applyIssueFix(datasets, issue) {
  * 2. Delete exact duplicates & blank rows bottom-up (highest row index first)
  * Never guesses missing values, never alters IDs/capacities/hours.
  */
-export function executeSafeAutoFixAll(datasets, maxIterations = 500) {
-  let working = cloneDatasets(datasets)
+export function executeSafeAutoFixAll(datasets, limit = Infinity) {
+  const working = cloneDatasets(datasets)
+  const { autoIssues } = validateDatasets(working)
+  // Validation already compares trimmed rows. Process the entire report once
+  // so preview and commit use the same row numbers even for large batches.
+  const trims = autoIssues.filter((issue) => issue.fixType === 'trim')
+  const deletions = autoIssues
+    .filter((issue) => issue.fixType === 'delete_row')
+    .sort((a, b) => b.row - a.row)
   const logs = []
-  let iterations = 0
-
-  while (iterations < maxIterations) {
-    iterations += 1
-    const report = validateDatasets(working)
-    const autoList = report.autoIssues
-    if (autoList.length === 0) break
-
-    // Step 1: Trim whitespace first
-    const trimFix = autoList.find((i) => i.fixType === 'trim')
-    if (trimFix) {
-      const res = applyIssueFix(working, trimFix)
-      working = res.datasets
-      if (res.logEntry) logs.push(res.logEntry)
-      continue
-    }
-
-    // Step 2: Bottom-up exact duplicate & blank row deletions
-    const deletions = autoList
-      .filter((i) => i.fixType === 'delete_row')
-      .sort((a, b) => b.row - a.row)
-
-    if (deletions.length > 0) {
-      const res = applyIssueFix(working, deletions[0])
-      working = res.datasets
-      if (res.logEntry) logs.push(res.logEntry)
-      continue
-    }
-
-    break
+  for (const issue of [...trims, ...deletions]) {
+    if (logs.length >= limit) break
+    const { logEntry } = applyToCopy(working, issue)
+    if (logEntry) logs.push(logEntry)
   }
-
-  return {
-    datasets: working,
-    logs,
-    fixedCount: logs.length,
-  }
+  return { datasets: working, logs, fixedCount: logs.length }
 }

@@ -33,6 +33,17 @@ export function fetchBackendSamplesCatalog() {
   return apiRequest('/api/datasets/samples')
 }
 
+export function downloadExcelTemplate() {
+  return apiDownloadFile('/api/datasets/templates?format=xlsx', 'ai60_input_template.xlsx')
+}
+
+export function downloadSampleFile(sampleId, format) {
+  return apiDownloadFile(
+    `/api/datasets/samples/${encodeURIComponent(sampleId)}?format=${encodeURIComponent(format)}`,
+    `${sampleId}_dataset.${format}`,
+  )
+}
+
 export function fetchBackendSampleBundle(sampleId, { autoCleanse = false } = {}) {
   return apiRequest(
     `/api/datasets/samples/${encodeURIComponent(sampleId)}?autoCleanse=${autoCleanse ? 'true' : 'false'}`,
@@ -40,6 +51,16 @@ export function fetchBackendSampleBundle(sampleId, { autoCleanse = false } = {})
 }
 
 /* ==================== Datasets (Cookie Auth) ==================== */
+
+export function uploadDataset(files, mode = 'preview', { name, description, signal } = {}) {
+  const body = new FormData()
+  for (const file of files) body.append('files', file)
+  body.set('mode', mode)
+  body.set('autoCleanse', 'true')
+  if (name) body.set('name', name)
+  if (description) body.set('description', description)
+  return apiRequest('/api/datasets/upload', { method: 'POST', body, signal })
+}
 
 export function previewDatasetOnBackend({ files = null, sampleId = null, autoCleanse = true }) {
   return apiRequest('/api/datasets/preview', {
