@@ -9,10 +9,8 @@ import {
   KeyRound,
   Lock,
   Mail,
-  Server,
   Sparkles,
   User,
-  WifiOff,
 } from 'lucide-vue-next'
 import PreferenceControls from '../components/PreferenceControls.vue'
 import { tr } from '../lib/preferences'
@@ -259,27 +257,10 @@ onMounted(async () => {
         </div>
       </div>
 
-      <!-- Live Backend Status Pill -->
-      <div class="mt-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
-        :class="auth.backendOnline ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'"
-      >
-        <span class="flex items-center gap-1.5 font-semibold">
-          <Server v-if="auth.backendOnline" class="size-3.5 text-primary-700" />
-          <WifiOff v-else class="size-3.5 text-amber-700" />
-          <span>
-            {{
-              auth.backendOnline
-                ? tr(`เชื่อมต่อ Backend สำเร็จ (${auth.backendInfo?.adapter || 'online'})`, `Backend Connected (${auth.backendInfo?.adapter || 'online'})`)
-                : tr('โหมดสำรอง Offline (ยังไม่ได้เปิด Backend :4000)', 'Offline Fallback Mode (Backend :4000 not running)')
-            }}
-          </span>
-        </span>
-      </div>
-
       <!-- Mode Switcher (Login / Register) -->
       <div
         v-if="mode === 'login' || mode === 'register'"
-        class="mt-4 grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold"
+        class="mt-5 grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold"
       >
         <button
           type="button"
