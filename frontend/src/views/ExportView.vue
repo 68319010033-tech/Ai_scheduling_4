@@ -11,9 +11,12 @@ import {
   FileSpreadsheet,
   FileText,
   FileType2,
+  ImagePlus,
   Loader2,
   Sparkles,
   Table2,
+  Trash2,
+  Upload,
 } from 'lucide-vue-next'
 import ExportScopeModal from '../components/ExportScopeModal.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
@@ -46,9 +49,76 @@ const hasBackendSchedule = computed(
 
 const scopeModal = ref(null)
 const modalRef = ref(null)
+const logoInputRef = ref(null)
 const busyFormat = ref('')
 
 const outputPreviewRows = computed(() => (ws.scheduleResult?.entries || []).slice(0, 5))
+
+function triggerLogoPicker() {
+  logoInputRef.value?.click()
+}
+
+function resizeImageFileToPngDataUrl(file, maxDim = 256) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('READ_FAILED'))
+    reader.onload = () => {
+      const img = new Image()
+      img.onerror = () => reject(new Error('INVALID_IMAGE'))
+      img.onload = () => {
+        const ratio = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1))
+        const w = Math.max(1, Math.round(img.width * ratio))
+        const h = Math.max(1, Math.round(img.height * ratio))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          reject(new Error('CANVAS_UNAVAILABLE'))
+          return
+        }
+        ctx.clearRect(0, 0, w, h)
+        ctx.drawImage(img, 0, 0, w, h)
+        resolve(canvas.toDataURL('image/png'))
+      }
+      img.src = String(reader.result || '')
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+async function handleLogoChange(event) {
+  const file = event.target?.files?.[0]
+  if (event.target) event.target.value = ''
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    await modalRef.value?.notify(
+      tr('กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP หรือ SVG)', 'Please select a valid image file (PNG, JPG, WebP, or SVG).'),
+      { title: tr('ไฟล์ไม่รองรับ', 'Unsupported File'), tone: 'error' },
+    )
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    await modalRef.value?.notify(
+      tr('ขนาดไฟล์โลโก้ต้องไม่เกิน 5 MB', 'Logo image file size must not exceed 5 MB.'),
+      { title: tr('ไฟล์ใหญ่เกินกำหนด', 'File Too Large'), tone: 'error' },
+    )
+    return
+  }
+  try {
+    const pngDataUrl = await resizeImageFileToPngDataUrl(file, 256)
+    ws.setInstitutionLogo(pngDataUrl)
+  } catch {
+    await modalRef.value?.notify(
+      tr('ไม่สามารถอ่านไฟล์รูปภาพโลโก้นี้ได้ กรุณาลองไฟล์ PNG หรือ JPG', 'Could not read this logo image. Please try a PNG or JPG file.'),
+      { title: tr('อัปโหลดโลโก้ไม่สำเร็จ', 'Logo Upload Failed'), tone: 'error' },
+    )
+  }
+}
+
+function handleRemoveLogo() {
+  ws.setInstitutionLogo('')
+}
 
 function openScopeModal(format) {
   if (!ws.hasSchedule) return
@@ -63,10 +133,12 @@ async function handleScopedExport({ format, mode, entities }) {
       entities,
       mode,
       entries: ws.scheduleResult.entries,
+      datasets: ws.datasets,
       timeslots: ws.datasets.timeslot,
       meta: ws.meta,
       lang: lang.value,
       seed: ws.scheduleResult.seed,
+      splitBreaks: ws.splitBreaks,
     }
     if (format === 'excel') await exportTimetableExcel(payload)
     else if (format === 'word') await exportTimetableWord(payload)
@@ -269,33 +341,129 @@ function handleDownloadAuditReport() {
         </p>
       </section>
 
-      <!-- Document Metadata Settings -->
+      <!-- Document Metadata & Institution Logo Settings -->
       <section class="card mt-5">
-        <p class="section-label">{{ tr('หัวเอกสารสำหรับส่งออก Excel / Word / PDF', 'DOCUMENT HEADER METADATA') }}</p>
-        <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <label for="meta-inst-th" class="block text-xs font-semibold text-slate-600">
-              {{ tr('ชื่อสถานศึกษา (ไทย)', 'Institution (TH)') }}
-            </label>
-            <input id="meta-inst-th" v-model="ws.meta.institutionTh" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+            <p class="section-label">{{ tr('หัวเอกสารและโลโก้สถานศึกษา (Excel / Word / PDF)', 'DOCUMENT HEADER & INSTITUTION LOGO') }}</p>
+            <p class="mt-0.5 text-xs text-slate-500">
+              {{
+                tr(
+                  'จัดรูปแบบตารางเรียนทางการแบบมีโลโก้สถานศึกษา ตารางสรุปรายวิชา 2 คอลัมน์ (ท/ป/น/ช + รวม) และตารางคาบเรียนทรงเหลี่ยม',
+                  'Exports follow the formal institution sheet layout with logo, 2-column subject summary (T/P/C/H + Total), and square timetable grid.',
+                )
+              }}
+            </p>
           </div>
-          <div>
-            <label for="meta-inst-en" class="block text-xs font-semibold text-slate-600">
-              {{ tr('ชื่อสถานศึกษา (EN)', 'Institution (EN)') }}
-            </label>
-            <input id="meta-inst-en" v-model="ws.meta.institutionEn" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+        </div>
+
+        <div class="mt-4 flex flex-col gap-4 lg:flex-row lg:items-start">
+          <!-- University / College Logo Upload -->
+          <div class="flex shrink-0 items-center gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <input
+              ref="logoInputRef"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              class="hidden"
+              @change="handleLogoChange"
+            />
+            <button
+              type="button"
+              class="flex size-20 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-white p-1.5 transition-colors hover:border-primary-600"
+              :title="tr('คลิกเพื่ออัปโหลดโลโก้สถานศึกษา', 'Click to upload institution logo')"
+              @click="triggerLogoPicker"
+            >
+              <img
+                v-if="ws.meta.logoDataUrl"
+                :src="ws.meta.logoDataUrl"
+                alt="Institution Logo"
+                class="h-full w-full object-contain"
+              />
+              <div v-else class="flex flex-col items-center gap-1 text-slate-400">
+                <ImagePlus class="size-6" />
+                <span class="text-[10px] font-semibold">{{ tr('โลโก้', 'Logo') }}</span>
+              </div>
+            </button>
+
+            <div class="min-w-0 space-y-1.5">
+              <p class="text-xs font-bold text-slate-800">
+                {{ tr('โลโก้มหาวิทยาลัย / สถานศึกษา', 'University / College Logo') }}
+              </p>
+              <p class="text-[11px] text-slate-500">
+                {{ tr('รองรับ PNG, JPG, WebP (แสดงที่มุมซ้ายบนของเอกสาร)', 'Supports PNG, JPG, WebP (placed at top-left of exported sheets)') }}
+              </p>
+              <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  class="btn-ghost min-h-8 rounded-lg px-2.5 py-1 text-xs"
+                  @click="triggerLogoPicker"
+                >
+                  <Upload class="size-3.5" />
+                  <span>{{ ws.meta.logoDataUrl ? tr('เปลี่ยนโลโก้', 'Change Logo') : tr('อัปโหลดโลโก้', 'Upload Logo') }}</span>
+                </button>
+                <button
+                  v-if="ws.meta.logoDataUrl"
+                  type="button"
+                  class="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
+                  @click="handleRemoveLogo"
+                >
+                  <Trash2 class="size-3.5" />
+                  <span>{{ tr('ลบโลโก้', 'Remove') }}</span>
+                </button>
+              </div>
+            </div>
           </div>
-          <div>
-            <label for="meta-term-th" class="block text-xs font-semibold text-slate-600">
-              {{ tr('ภาคเรียน (ไทย)', 'Academic Term (TH)') }}
-            </label>
-            <input id="meta-term-th" v-model="ws.meta.termTh" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
-          </div>
-          <div>
-            <label for="meta-term-en" class="block text-xs font-semibold text-slate-600">
-              {{ tr('ภาคเรียน (EN)', 'Academic Term (EN)') }}
-            </label>
-            <input id="meta-term-en" v-model="ws.meta.termEn" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+
+          <!-- Metadata Text Inputs -->
+          <div class="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label for="meta-inst-th" class="block text-xs font-semibold text-slate-600">
+                {{ tr('ชื่อสถานศึกษา (ไทย)', 'Institution (TH)') }}
+              </label>
+              <input id="meta-inst-th" v-model="ws.meta.institutionTh" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label for="meta-inst-en" class="block text-xs font-semibold text-slate-600">
+                {{ tr('ชื่อสถานศึกษา (EN)', 'Institution (EN)') }}
+              </label>
+              <input id="meta-inst-en" v-model="ws.meta.institutionEn" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label for="meta-term-th" class="block text-xs font-semibold text-slate-600">
+                {{ tr('ภาคเรียน (ไทย)', 'Academic Term (TH)') }}
+              </label>
+              <input id="meta-term-th" v-model="ws.meta.termTh" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label for="meta-term-en" class="block text-xs font-semibold text-slate-600">
+                {{ tr('ภาคเรียน (EN)', 'Academic Term (EN)') }}
+              </label>
+              <input id="meta-term-en" v-model="ws.meta.termEn" type="text" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label for="meta-eff-th" class="block text-xs font-semibold text-slate-600">
+                {{ tr('ช่วงวันที่ใช้ตาราง (ไทย • ไม่บังคับ)', 'Effective Date (TH • Optional)') }}
+              </label>
+              <input
+                id="meta-eff-th"
+                v-model="ws.meta.effectiveDateTh"
+                type="text"
+                :placeholder="tr('เช่น ตารางที่ 1 วันที่ 20/10/2568 - 27/02/2569', 'e.g. Schedule 1 (20/10/2025 - 27/02/2026)')"
+                class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label for="meta-eff-en" class="block text-xs font-semibold text-slate-600">
+                {{ tr('ช่วงวันที่ใช้ตาราง (EN • ไม่บังคับ)', 'Effective Date (EN • Optional)') }}
+              </label>
+              <input
+                id="meta-eff-en"
+                v-model="ws.meta.effectiveDateEn"
+                type="text"
+                :placeholder="tr('เช่น Schedule 1 • Oct 2025 - Feb 2026', 'e.g. Schedule 1 • Oct 2025 - Feb 2026')"
+                class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
           </div>
         </div>
       </section>

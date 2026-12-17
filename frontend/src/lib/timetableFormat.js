@@ -243,3 +243,200 @@ export function buildGridMatrix(entityEntries, timeslots, mergeOrOptions = true)
 
   return { periods, rows }
 }
+
+/**
+ * Build the formal 2-column Thai educational subject summary (รหัสวิชา | ชื่อวิชา | ท | ป | น | ช)
+ * matching official vocational college / university timetable sheets, with totals on the bottom-right row.
+ */
+export function buildFormalEntitySummary(entityEntries = [], subjectsDataset = []) {
+  const subjectById = new Map(
+    (subjectsDataset || []).map((s) => [String(s.subject_id ?? '').trim(), s]),
+  )
+
+  const map = new Map()
+  for (const e of entityEntries || []) {
+    const sid = String(e.subject_id ?? '').trim()
+    if (!sid) continue
+    if (!map.has(sid)) {
+      const sub = subjectById.get(sid)
+      const theory = sub ? Number(sub.theory) || 0 : 0
+      const practice = sub ? Number(sub.practice) || 0 : 0
+      const credit = sub ? Number(sub.credit) || 0 : 0
+      map.set(sid, {
+        subject_id: sid,
+        subject_name: String(sub?.subject_name ?? e.subject_name ?? sid).trim(),
+        hasMeta: Boolean(sub),
+        theory,
+        practice,
+        credit,
+        scheduledTheory: 0,
+        scheduledPractice: 0,
+        scheduledTotal: 0,
+      })
+    }
+    const rec = map.get(sid)
+    if (e.sessionType === 'Practice') rec.scheduledPractice += 1
+    else rec.scheduledTheory += 1
+    rec.scheduledTotal += 1
+  }
+
+  const rows = [...map.values()]
+    .map((r) => {
+      const theory = r.hasMeta ? r.theory : r.scheduledTheory
+      const practice = r.hasMeta ? r.practice : r.scheduledPractice
+      const credit = r.credit
+      const hours = r.hasMeta ? theory + practice || r.scheduledTotal : r.scheduledTotal
+      return {
+        subject_id: r.subject_id,
+        subject_name: r.subject_name,
+        theory,
+        practice,
+        credit,
+        hours,
+      }
+    })
+    .sort((a, b) => a.subject_id.localeCompare(b.subject_id))
+
+  const totals = rows.reduce(
+    (acc, r) => {
+      acc.theory += r.theory
+      acc.practice += r.practice
+      acc.credit += r.credit
+      acc.hours += r.hours
+      return acc
+    },
+    { theory: 0, practice: 0, credit: 0, hours: 0 },
+  )
+
+  // Left column holds up to maxPerCol rows; right column holds the rest, always leaving bottom-right cell for "รวม"
+  const rowCount = Math.max(8, Math.ceil((rows.length + 1) / 2))
+  const leftRows = rows.slice(0, rowCount)
+  const rightRows = rows.slice(rowCount)
+
+  return { rows, totals, leftRows, rightRows, rowCount }
+}
+
+/**
+ * Build left-side formal document header info (title + key/value metadata lines) for Group / Teacher / Room.
+ */
+export function buildFormalEntityHeader({ entity, mode, datasets = {}, entityEntries = [], meta = {}, isEn = false }) {
+  const institution = isEn
+    ? meta.institutionEn || meta.institutionTh || ''
+    : meta.institutionTh || meta.institutionEn || ''
+  const term = isEn ? meta.termEn || meta.termTh || '' : meta.termTh || meta.termEn || ''
+  const effectiveDate = isEn
+    ? meta.effectiveDateEn || meta.effectiveDateTh || ''
+    : meta.effectiveDateTh || meta.effectiveDateEn || ''
+
+  let docTitle = isEn ? 'Student Class Timetable' : 'ตารางเรียนนักเรียน นักศึกษา'
+  if (mode === 'teacher') docTitle = isEn ? 'Teacher Timetable' : 'ตารางสอนครูผู้สอน'
+  if (mode === 'room') docTitle = isEn ? 'Room Timetable' : 'ตารางการใช้ห้องเรียน'
+
+  const infoRows = [{ label: isEn ? 'Term' : 'ภาคเรียน', value: term }]
+
+  if (mode === 'group') {
+    const grp = (datasets.student_group || []).find(
+      (g) => String(g.group_id).trim() === String(entity?.id).trim(),
+    )
+    const advId = String(grp?.advisor ?? '').trim()
+    const advObj = (datasets.teacher || []).find((t) => String(t.teacher_id).trim() === advId)
+    const advName = advObj ? String(advObj.teacher_name).trim() : advId || '-'
+
+    infoRows.push({
+      label: isEn ? 'Group' : 'กลุ่มเรียน',
+      value: grp ? `${String(grp.group_id).trim()} ${String(grp.group_name).trim()}` : `${entity?.code || ''} ${entity?.name || ''}`.trim(),
+    })
+    infoRows.push({
+      label: isEn ? 'Advisor' : 'ครูที่ปรึกษา',
+      value: advName,
+    })
+    infoRows.push({
+      label: isEn ? 'Students' : 'จำนวน นร.',
+      value: grp?.student_count
+        ? isEn
+          ? `${String(grp.student_count).trim()} students`
+          : `${String(grp.student_count).trim()} คน`
+        : '-',
+    })
+  } else if (mode === 'teacher') {
+    const teacher = (datasets.teacher || []).find(
+      (t) => String(t.teacher_id).trim() === String(entity?.id).trim(),
+    )
+    infoRows.push({
+      label: isEn ? 'Teacher' : 'ครูผู้สอน',
+      value: teacher
+        ? `${String(teacher.teacher_name).trim()} (${String(teacher.teacher_id).trim()})`
+        : `${entity?.name || ''} (${entity?.code || ''})`,
+    })
+    infoRows.push({
+      label: isEn ? 'Role' : 'ตำแหน่ง',
+      value: teacher?.role ? String(teacher.role).trim() : entity?.sublabel || 'Teacher',
+    })
+    infoRows.push({
+      label: isEn ? 'Load' : 'ภาระสอน',
+      value: isEn ? `${entityEntries.length} periods/week` : `${entityEntries.length} คาบ/สัปดาห์`,
+    })
+  } else {
+    const room = (datasets.room || []).find(
+      (r) => String(r.room_id).trim() === String(entity?.id).trim(),
+    )
+    infoRows.push({
+      label: isEn ? 'Room' : 'ห้องเรียน',
+      value: room
+        ? `${String(room.room_name).trim()} (${String(room.room_id).trim()})`
+        : `${entity?.name || ''} (${entity?.code || ''})`,
+    })
+    infoRows.push({
+      label: isEn ? 'Type' : 'ประเภทห้อง',
+      value: room?.room_type ? String(room.room_type).trim() : '-',
+    })
+    infoRows.push({
+      label: isEn ? 'Capacity' : 'ความจุ',
+      value: room?.capacity
+        ? isEn
+          ? `${String(room.capacity).trim()} seats`
+          : `${String(room.capacity).trim()} ที่นั่ง`
+        : '-',
+    })
+  }
+
+  return { institution, docTitle, effectiveDate, infoRows }
+}
+
+/**
+ * Format the 3 centered lines of a formal timetable cell:
+ * Line 1: subject_id
+ * Line 2: teacher_name (or group_name in Teacher view)
+ * Line 3: [room_name] (or [group_name] in Room view)
+ */
+export function formatFormalCellLines(entry, mode) {
+  if (!entry) return []
+  const line1 = entry.subject_id || ''
+  const line2 =
+    mode === 'teacher'
+      ? entry.group_name || entry.group_id || ''
+      : entry.teacher_name || entry.teacher_id || ''
+  const line3Raw =
+    mode === 'room'
+      ? entry.group_name || entry.group_id || ''
+      : entry.room_name || entry.room_id || ''
+  const line3 = line3Raw ? `[${line3Raw}]` : ''
+  return [line1, line2, line3]
+}
+
+/**
+ * Decode a PNG/JPEG base64 data URL into raw base64 string & Uint8Array for ExcelJS / docx.
+ */
+export function parseImageDataUrl(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return null
+  const match = dataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i)
+  if (!match) return null
+  const ext = match[1].toLowerCase() === 'png' ? 'png' : 'jpeg'
+  const base64 = match[2]
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return { ext, base64, bytes }
+}

@@ -28,6 +28,7 @@ import { useAuth } from './auth.js'
 const SCHEDULE_SESSION_KEY = 'ai60-active-result'
 const SAVED_SCHEDULES_KEY = 'ai60-saved-results'
 const SPLIT_BREAKS_KEY = 'ai60-split-breaks'
+const LOGO_STORAGE_KEY = 'ai60-institution-logo'
 
 function createEmptyDatasets() {
   const out = {}
@@ -92,6 +93,23 @@ function writeSplitBreaks(list) {
   try {
     if (list && list.length > 0) sessionStorage.setItem(SPLIT_BREAKS_KEY, JSON.stringify(list))
     else sessionStorage.removeItem(SPLIT_BREAKS_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+function readStoredLogo() {
+  try {
+    return localStorage.getItem(LOGO_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeStoredLogo(dataUrl) {
+  try {
+    if (dataUrl) localStorage.setItem(LOGO_STORAGE_KEY, dataUrl)
+    else localStorage.removeItem(LOGO_STORAGE_KEY)
   } catch {
     /* ignore */
   }
@@ -182,7 +200,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     institutionEn: 'Regional Technology College',
     termTh: 'ภาคเรียนที่ 1 ปีการศึกษา 2569',
     termEn: 'Semester 1 / 2026',
+    effectiveDateTh: '',
+    effectiveDateEn: '',
+    logoDataUrl: readStoredLogo(),
   })
+
+  function setInstitutionLogo(dataUrl = '') {
+    meta.value.logoDataUrl = String(dataUrl || '')
+    writeStoredLogo(meta.value.logoDataUrl)
+  }
 
   // Backend integration sync state
   const backendDatasetId = ref(null)
@@ -946,7 +972,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     datasets.value = nextDatasets
     datasetFormat.value = ''
     fileNames.value = payload.fileNames && typeof payload.fileNames === 'object' ? { ...payload.fileNames } : {}
-    if (payload.meta) meta.value = { ...meta.value, ...payload.meta }
+    if (payload.meta) {
+      meta.value = { ...meta.value, ...payload.meta }
+      if (typeof payload.meta.logoDataUrl === 'string') {
+        writeStoredLogo(payload.meta.logoDataUrl)
+      }
+    }
     if (Array.isArray(payload.specialRules)) specialRules.value = [...payload.specialRules]
     if (Array.isArray(payload.customConstraints)) {
       customConstraints.value = payload.customConstraints.map((c) => ({ ...c }))
@@ -999,6 +1030,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     enabledCustomConstraintsCount,
     undoMoveCount,
     importTables,
+    setInstitutionLogo,
     clearTable,
     clearAllDatasets,
     loadSampleData,
