@@ -114,8 +114,9 @@ Expected 7 CSV file keys (`files` object accepts either `teacher` or `teacher.cs
 Permitted auto-cleansing (`autoCleanse: true`, default): trims leading/trailing whitespace and removes exact duplicate rows after trimming, logging every change in exact `CLEANSING_LOG_TEMPLATE.csv` format. Missing values, broken FKs, or conflicting keys are NEVER guessed and return blocking `errors` (`422 INVALID_DATASET`).
 
 ### `GET /api/datasets/templates` *(Public)*
-Returns all 7 input templates + `output_template.csv` + `CLEANSING_LOG_TEMPLATE.csv`.  
+Returns all 7 input templates + `output_template.csv` + `CLEANSING_LOG_TEMPLATE.csv` plus `excelTemplateUrl`.  
 Optional query params:
+- `?format=xlsx` *(no `file` param)* -> downloads styled 7-sheet `ai60_input_template.xlsx` ready to fill in Excel and upload back.
 - `?file=teacher` (or `output_template`, `cleansing_log_template`, etc.)
 - `?file=output_template&format=csv` -> downloads raw UTF-8 `.csv` file.
 
@@ -133,17 +134,26 @@ Returns built-in sample catalog: `small`, `medium`, `large`, `data_a`.
 ```
 
 ### `GET /api/datasets/samples/:sampleId` *(Public)*
-Query: `?autoCleanse=true|false`  
-Returns raw 7 CSV strings (`files`) plus live `preview` (`ok`, `summary`, `diagnostics`, `cleansingLog`, `warnings`, `errors`).
+Query: `?autoCleanse=true|false` (default JSON), or `?format=xlsx` (downloads 7-sheet Excel workbook), or `?format=zip` (downloads 7-CSV ZIP archive).  
+Default JSON returns raw 7 CSV strings (`files`) plus live `preview` (`ok`, `summary`, `diagnostics`, `cleansingLog`, `warnings`, `errors`).
 
 ### `POST /api/datasets/preview` *(Cookie Auth)*
-Dry-run parse, cleansing preview, and bottleneck diagnostics without saving.  
-**Body:** `{ "files": { "teacher": "...", ... }, "autoCleanse": true }` *(or `{ "sampleId": "data_a" }`)*.  
-**Response `200`:** `{ "ok", "autoCleanse", "summary", "diagnostics", "cleansingLog", "warnings", "errors" }`.
+Dry-run parse, cleansing preview, and bottleneck diagnostics without saving. Accepts **either** `application/json` **or** `multipart/form-data`:
+- **JSON Body:** `{ "files": { "teacher": "<csv>", ... }, "autoCleanse": true }`, OR `{ "tables": { "teacher": [ { ... } ], ... } }`, OR `{ "sampleId": "data_a" }`.
+- **Multipart (`FormData`):** Attach 7 `.csv` files, **or** 1 multi-sheet `.xlsx` workbook, **or** 1 `.zip` archive (flat or nested folder), **or** 1 `.json` bundle (max 15 MB/file, max 20 files), plus optional text field `autoCleanse=true|false`.  
+**Response `200`:** `{ "ok", "autoCleanse", "detectedFormat", "summary", "diagnostics", "cleansingLog", "warnings", "errors" }`.  
+*(Possible `detectedFormat`: `"json_csv"`, `"json_tables"`, `"sample"`, `"csv_multipart"`, `"xlsx"`, `"zip"`, `"json_file"`.)*
+
+### `POST /api/datasets/upload` *(Cookie Auth)*
+Unified upload endpoint designed for drag-and-drop `FormData` (also accepts JSON).  
+Fields: uploaded file(s) (`.csv` × 7, `.xlsx`, `.zip`, or `.json`) + optional `mode` (`"commit"` default | `"preview"`), `name`, `description`, `autoCleanse` (`true` default).  
+- When `mode=preview`: returns `200 { "ok", "mode": "preview", "detectedFormat", "summary", "diagnostics", "cleansingLog", "warnings", "errors" }`.
+- When `mode=commit`: returns `201 { "mode": "commit", "detectedFormat", "dataset": { ... }, "cleansingLog": [...], "warnings": [...] }`.  
+**Errors:** `400 MISSING_FILES`, `400 INVALID_MODE`, `400 UNSUPPORTED_FILE_FORMAT`, `400 INVALID_UPLOAD_FILE`, `400 TOO_MANY_FILES`, `413 PAYLOAD_TOO_LARGE`, `422 INVALID_DATASET`.
 
 ### `POST /api/datasets` *(Cookie Auth)*
-Import and persist a cleaned dataset (version `1`).  
-**Body:**
+Import and persist a cleaned dataset (version `1`). Accepts **either** `application/json` (`sampleId`, `files`, or `tables`) **or** `multipart/form-data` (`.csv` × 7, `.xlsx`, `.zip`, `.json`).  
+**JSON Body example:**
 ```json
 {
   "name": "DATA_A Semester 1",
@@ -152,9 +162,8 @@ Import and persist a cleaned dataset (version `1`).
   "sampleId": "data_a"
 }
 ```
-*(Or pass `"files": { "teacher": "...", "room": "...", "student_group": "...", "teach": "...", "timeslot": "...", "register": "...", "subject": "..." }` instead of `sampleId`.)*  
-**Response `201`:** `{ "dataset": { ... }, "cleansingLog": [...], "warnings": [...] }`.  
-**Errors:** `400 MISSING_FILES`, `404 SAMPLE_NOT_FOUND`, `422 INVALID_DATASET`.
+**Response `201`:** `{ "dataset": { ..., "detectedFormat": "sample" }, "detectedFormat": "sample", "cleansingLog": [...], "warnings": [...] }`.  
+**Errors:** `400 MISSING_FILES`, `400 UNSUPPORTED_FILE_FORMAT`, `400 INVALID_UPLOAD_FILE`, `404 SAMPLE_NOT_FOUND`, `413 PAYLOAD_TOO_LARGE`, `422 INVALID_DATASET`.
 
 ### `GET /api/datasets` *(Cookie Auth)*
 Lists authenticated user's datasets (`?includeDeleted=false`).  
