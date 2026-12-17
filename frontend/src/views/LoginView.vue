@@ -114,6 +114,11 @@ async function handleSubmit() {
       formError.value = tr('ลิงก์หรือ Token รีเซ็ตรหัสผ่านไม่ถูกต้องหรือหมดอายุ', 'Reset token is invalid or expired.')
     } else if (code === 'NETWORK_ERROR') {
       formError.value = tr('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ในขณะนี้ สามารถกดปุ่มทดลองใช้งานด่วนด้านล่างได้', 'Unable to connect to the server right now. You can use Try Demo below.')
+    } else if (mode.value === 'forgot') {
+      formError.value = tr(
+        'ไม่สามารถส่งอีเมลรีเซ็ตรหัสผ่านได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
+        'Unable to send password reset email right now. Please try again.',
+      )
     } else {
       formError.value = tr(
         'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
