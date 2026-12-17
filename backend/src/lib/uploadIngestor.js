@@ -120,7 +120,7 @@ export function tablesObjectToCsvFiles(tablesObj) {
   return out
 }
 
-export async function extractFilesFromExcelBuffer(buffer) {
+export async function extractFilesFromExcelBuffer(buffer, { preserveBlankRows = false } = {}) {
   const wb = new ExcelJS.Workbook()
   try {
     await wb.xlsx.load(buffer)
@@ -134,7 +134,8 @@ export async function extractFilesFromExcelBuffer(buffer) {
     if (!key) continue
 
     const rawRows = []
-    ws.eachRow({ includeEmpty: false }, (row) => {
+    ws.eachRow({ includeEmpty: preserveBlankRows }, (row) => {
+      if (!rawRows.length && !row.hasValues) return
       // row.values is 1-indexed in ExcelJS
       const vals = Array.isArray(row.values) ? row.values.slice(1) : []
       rawRows.push(vals)
@@ -161,7 +162,7 @@ export async function extractFilesFromExcelBuffer(buffer) {
   return files
 }
 
-export async function extractFilesFromZipBuffer(buffer) {
+export async function extractFilesFromZipBuffer(buffer, options) {
   let zip
   try {
     zip = await JSZip.loadAsync(buffer)
@@ -218,7 +219,7 @@ export async function extractFilesFromZipBuffer(buffer) {
     return files
   }
   if (embeddedXlsx) {
-    return extractFilesFromExcelBuffer(embeddedXlsx)
+    return extractFilesFromExcelBuffer(embeddedXlsx, options)
   }
   if (embeddedJson) {
     return extractFilesFromJsonBuffer(embeddedJson)
@@ -252,7 +253,7 @@ export function extractFilesFromJsonBuffer(buffer) {
   return tablesObjectToCsvFiles(parsed)
 }
 
-export async function extractFilesFromMultipart(uploadedFiles) {
+export async function extractFilesFromMultipart(uploadedFiles, options) {
   if (!Array.isArray(uploadedFiles) || uploadedFiles.length === 0) {
     throw new AppError(
       400,
@@ -265,11 +266,11 @@ export async function extractFilesFromMultipart(uploadedFiles) {
     const f = uploadedFiles[0]
     const ext = path.extname(f.originalname || '').toLowerCase()
     if (ext === '.zip') {
-      const files = await extractFilesFromZipBuffer(f.buffer)
+      const files = await extractFilesFromZipBuffer(f.buffer, options)
       return { files, detectedFormat: 'zip', sourceFilename: f.originalname }
     }
     if (ext === '.xlsx') {
-      const files = await extractFilesFromExcelBuffer(f.buffer)
+      const files = await extractFilesFromExcelBuffer(f.buffer, options)
       return { files, detectedFormat: 'xlsx', sourceFilename: f.originalname }
     }
     if (ext === '.json') {

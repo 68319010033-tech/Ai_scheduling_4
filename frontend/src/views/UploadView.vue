@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowRight,
@@ -13,15 +13,11 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-vue-next'
-import AutoFixPreviewModal from '../components/AutoFixPreviewModal.vue'
-import UploadSummary from '../components/UploadSummary.vue'
 import CsvFileUploader from '../components/CsvFileUploader.vue'
 import SampleFilesModal from '../components/SampleFilesModal.vue'
 import WorkspaceBackup from '../components/WorkspaceBackup.vue'
-import { detectDatasetType, mapRowsToSchema, parseCsvText } from '../lib/csv'
-import { mapBackendCleansingLog } from '../lib/cleaningPreview'
-import { formatLabel, reviewUpload, uploadError, validateUpload } from '../lib/datasetUpload'
-import { downloadExcelTemplate, downloadSampleFile, uploadDataset } from '../services/backendApi'
+import { formatLabel, parseUploadBundle, parseUploadTables, uploadError, validateUpload } from '../lib/datasetUpload'
+import { downloadExcelTemplate, downloadSampleFile, extractDatasetFiles } from '../services/backendApi'
 import { tr } from '../lib/preferences'
 import { DATASET_ORDER, DATASET_SCHEMAS } from '../lib/schemas'
 import { useAuth } from '../stores/auth'
@@ -38,7 +34,7 @@ const sampleMenuRef = ref(null)
 const singleFileInput = ref(null)
 const pendingSingleKey = ref(null)
 
-const uploadFeedback = ref([])
+const importError = ref('')
 const sampleModal = ref(null)
 const modalRef = ref(null)
 
@@ -47,23 +43,10 @@ const progressPct = computed(() =>
   Math.round((ws.loadedDatasetCount / DATASET_ORDER.length) * 100),
 )
 
-const checking = ref(false)
-const saving = ref(false)
-const pending = shallowRef(null)
-const savedId = ref('')
-const saveError = ref('')
-const uploaded = ref(null)
-const showHistory = ref(false)
-const previewRequest = new AbortController()
-const busy = computed(() => checking.value || saving.value || loadingBackendSample.value)
-const confirmLabel = computed(() => {
-  if (savedId.value) return tr('โหลดข้อมูลที่บันทึกแล้ว', 'Load saved dataset')
-  if (!pending.value?.report.ok) return ''
-  const count = pending.value.entries.length
-  return count
-    ? tr(`แก้ไขและบันทึกทั้งหมด (${count})`, `Apply all ${count} changes and save`)
-    : tr('ยืนยันนำเข้าและบันทึก', 'Import and save')
-})
+const importing = ref(false)
+const importRequest = new AbortController()
+const busy = computed(() => importing.value || loadingBackendSample.value)
+
 const samples = computed(() => [
   { id: 'small', label: tr('ชุดเล็ก', 'Small'), detail: tr('3 กลุ่ม · 8 ครู', '3 groups · 8 teachers') },
   { id: 'medium', label: tr('ชุดกลาง', 'Medium'), detail: tr('6 กลุ่ม · 16 ครู', '6 groups · 16 teachers') },
@@ -81,86 +64,37 @@ async function downloadFile(sampleId, format) {
   }
 }
 
-async function selectFiles(files) {
-  if (busy.value || pending.value) return
-  uploadFeedback.value = []
-  const error = validateUpload(files, auth.isBackendSession)
-  if (error) {
-    uploadFeedback.value = [{ message: error }]
-    return
-  }
-  checking.value = true
+async function selectFiles(files, forcedKey = null) {
+  if (busy.value || !files.length) return
+  const useServer = auth.isBackendSession && !forcedKey
+  importError.value = validateUpload(files, useServer)
+  if (importError.value) return
+
+  const wasComplete = ws.isAllDatasetsLoaded
+  importing.value = true
   try {
-    if (!auth.isBackendSession) {
-      await importCsvFiles(files)
-      return
+    let data
+    let format = 'CSV'
+    if (useServer) {
+      const result = await extractDatasetFiles(files, importRequest.signal)
+      data = parseUploadBundle(result.files)
+      format = result.detectedFormat
+    } else {
+      const sources = await Promise.all(files.map(async (file) => ({
+        key: forcedKey, name: file.name, text: await file.text(),
+      })))
+      data = parseUploadTables(sources)
     }
-    const report = reviewUpload(await uploadDataset(files, 'preview', { signal: previewRequest.signal }))
-    pending.value = { files, report, entries: mapBackendCleansingLog(report.cleansingLog) }
+    if (importRequest.signal.aborted) return
+    ws.importTables(data, format, useServer && files.length === 1 ? files[0].name : '')
+    if (ws.isAllDatasetsLoaded && (!wasComplete || !forcedKey)) {
+      await router.push('/validate')
+    }
   } catch (err) {
-    if (err.name !== 'AbortError') uploadFeedback.value = [{ message: uploadError(err) }]
+    if (err.name !== 'AbortError') importError.value = uploadError(err)
   } finally {
-    checking.value = false
+    importing.value = false
   }
-}
-
-function closePreview() {
-  pending.value = null
-  savedId.value = ''
-  saveError.value = ''
-}
-
-async function confirmUpload() {
-  if (saving.value || !pending.value?.report.ok) return
-  saving.value = true
-  saveError.value = ''
-  const { files, report } = pending.value
-  try {
-    // Commit returns a summary. If fetching the rows fails, retry only the GET.
-    if (!savedId.value) {
-      const result = await uploadDataset(files, 'commit')
-      savedId.value = result.dataset.id
-    }
-    const dataset = await ws.loadBackendDatasetById(savedId.value)
-    uploaded.value = { id: dataset.id, format: dataset.detectedFormat || report.detectedFormat }
-    closePreview()
-    void ws.refreshBackendDatasetsList()
-  } catch (err) {
-    if (!savedId.value && err.code === 'INVALID_DATASET') {
-      pending.value = { ...pending.value, report: { ...report, ...err.details, ok: false } }
-    }
-    saveError.value = savedId.value
-      ? tr('บันทึกแล้ว แต่โหลดตารางไม่สำเร็จ กดโหลดอีกครั้งได้โดยไม่ต้องอัปโหลดซ้ำ', 'Dataset saved. Retry loading the rows without uploading again.')
-      : uploadError(err)
-  } finally {
-    saving.value = false
-  }
-}
-
-async function importCsvFiles(fileList, forcedKey = null) {
-  const files = Array.from(fileList || [])
-  if (!files.length) return
-  uploaded.value = null
-  const results = []
-  for (const file of files) {
-    try {
-      const error = validateUpload([file], false)
-      if (error) {
-        results.push({ message: error })
-        continue
-      }
-      const { headers, rows } = parseCsvText(await file.text())
-      const key = forcedKey || detectDatasetType(headers, file.name)
-      if (!key || !DATASET_SCHEMAS[key].columns.every((column) => headers.includes(column))) {
-        results.push({ message: tr(`หัวคอลัมน์ของ ${file.name} ไม่ตรงกับแม่แบบ CSV`, `Invalid CSV headers in ${file.name}`) })
-        continue
-      }
-      ws.setTableRows(key, mapRowsToSchema(key, rows), file.name)
-    } catch {
-      results.push({ message: tr(`อ่านไฟล์ ${file.name} ไม่สำเร็จ`, `Failed to read ${file.name}`) })
-    }
-  }
-  uploadFeedback.value = results
 }
 
 function triggerSingleUpload(key) {
@@ -171,7 +105,7 @@ function triggerSingleUpload(key) {
 function handleSinglePick(event) {
   const key = pendingSingleKey.value
   pendingSingleKey.value = null
-  if (key && !busy.value) void importCsvFiles(event.target.files, key)
+  if (key) void selectFiles(Array.from(event.target.files || []), key)
   event.target.value = ''
 }
 
@@ -196,14 +130,14 @@ async function handleClearAll() {
   )
   if (ok) {
     ws.clearAllDatasets()
-    uploadFeedback.value = []
+    importError.value = ''
   }
 }
 
 function handleLoadSample({ size, withFormattingDefects = false }) {
   sampleMenuOpen.value = false
   ws.loadSampleData(size, { withFormattingDefects })
-  uploadFeedback.value = []
+  importError.value = ''
 }
 
 async function handleLoadBackendSample(sampleId = 'data_a') {
@@ -211,7 +145,7 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
   loadingBackendSample.value = true
   try {
     await ws.loadSampleFromBackend(sampleId, { autoCleanse: false })
-    uploadFeedback.value = []
+    importError.value = ''
   } catch (err) {
     await modalRef.value?.notify(
       err?.message || tr('ไม่สามารถดึงชุดข้อมูลตัวอย่างได้ในขณะนี้', 'Could not load sample dataset right now.'),
@@ -240,7 +174,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  previewRequest.abort()
+  importRequest.abort()
   document.removeEventListener('click', handleDocumentClick)
   document.removeEventListener('keydown', handleDocumentKeydown)
 })
@@ -257,8 +191,8 @@ onBeforeUnmount(() => {
         <p class="mt-1 text-sm text-slate-600">
           {{
             tr(
-              auth.isBackendSession ? 'นำเข้าข้อมูล 7 ตาราง ตรวจผลและพรีวิวสิ่งที่จะแก้ไขก่อนยืนยันบันทึก' : 'นำเข้าข้อมูล 7 ตาราง หรือเลือกชุดข้อมูลตัวอย่าง',
-              auth.isBackendSession ? 'Upload seven tables and preview changes before saving.' : 'Import seven tables or open a sample dataset.',
+              'นำเข้าข้อมูลตามไฟล์ต้นฉบับ เมื่อครบ 7 ตาราง ระบบจะเปิดหน้าตรวจสอบให้คุณเลือกว่าจะแก้ไขอะไร',
+              'Import the original data. Once all 7 tables are ready, review the data and choose what to fix.',
             )
           }}
         </p>
@@ -331,38 +265,17 @@ onBeforeUnmount(() => {
 
     <CsvFileUploader :online="auth.isBackendSession" :busy="busy" @select="selectFiles" />
 
-    <div
-      v-if="uploaded && ws.backendDatasetId === uploaded.id && !ws.backendDatasetDirty"
-      class="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-      role="status"
-    >
-      <CheckCircle2 class="size-5" />
-      <strong>{{ tr('บันทึกและนำเข้าข้อมูลแล้ว', 'Saved and imported') }}</strong>
-      <span class="status-chip bg-emerald-100" :title="uploaded.format">{{ formatLabel(uploaded.format) }}</span>
-      <button
-        v-if="ws.cleansingLog.length" type="button" class="ml-auto cursor-pointer font-semibold underline underline-offset-4"
-        @click="showHistory = true"
-      >
-        {{ tr(`ดูสิ่งที่แก้ไข (${ws.cleansingLog.length})`, `Review changes (${ws.cleansingLog.length})`) }}
-      </button>
-    </div>
-
     <input ref="singleFileInput" type="file" accept=".csv,text/csv" class="hidden" @change="handleSinglePick" />
 
-    <div v-if="uploadFeedback.length > 0" role="alert" class="mt-4 space-y-1.5">
-      <div
-        v-for="(item, idx) in uploadFeedback"
-        :key="idx"
-        class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
-      >
-        {{ item.message }}
-      </div>
-    </div>
+    <p v-if="importError" role="alert" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+      {{ importError }}
+    </p>
 
     <!-- Full-Width 7-Table Readiness Grid -->
     <section :inert="busy" class="mt-7 border-t border-slate-200/80 pt-6">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span class="text-sm font-bold text-slate-800">
+          <span v-if="ws.datasetFormat" class="status-chip mr-1 bg-emerald-50 text-emerald-800">{{ formatLabel(ws.datasetFormat) }}</span>
           {{ tr(`สถานะทั้ง 7 ตาราง (${ws.loadedDatasetCount} / ${DATASET_ORDER.length})`, `7 Required Tables (${ws.loadedDatasetCount} / ${DATASET_ORDER.length})`) }}
         </span>
         <span
@@ -470,30 +383,12 @@ onBeforeUnmount(() => {
           }}
         </p>
       </div>
-      <button type="button" class="btn" @click="router.push('/validate')">
+      <button type="button" class="btn" :disabled="busy" @click="router.push('/validate')">
         <span>{{ tr('ถัดไป: ตรวจสอบคุณภาพข้อมูล', 'Next: Validate & Clean Data') }}</span>
         <ArrowRight class="size-4" />
       </button>
     </div>
 
-    <AutoFixPreviewModal
-      v-if="pending"
-      :title="tr('ตรวจสอบก่อนนำเข้า', 'Review import')"
-      :entries="pending.entries"
-      :confirm-label="confirmLabel"
-      :error="saveError"
-      :busy="saving"
-      @confirm="confirmUpload"
-      @close="closePreview"
-    >
-      <UploadSummary :report="pending.report" :files="pending.files" :replaces-data="ws.loadedDatasetCount > 0 || ws.hasSchedule" />
-    </AutoFixPreviewModal>
-    <AutoFixPreviewModal
-      v-if="showHistory"
-      :title="tr('ประวัติการแก้ไขเมื่อนำเข้า', 'Import changes')"
-      :entries="ws.cleansingLog"
-      @close="showHistory = false"
-    />
     <SampleFilesModal ref="sampleModal" @load-sample="handleLoadSample" />
     <ActionModal ref="modalRef" />
   </div>

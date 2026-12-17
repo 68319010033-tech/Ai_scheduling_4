@@ -52,13 +52,11 @@ export function fetchBackendSampleBundle(sampleId, { autoCleanse = false } = {})
 
 /* ==================== Datasets (Cookie Auth) ==================== */
 
-export function uploadDataset(files, mode = 'preview', { name, description, signal } = {}) {
+export function extractDatasetFiles(files, signal) {
   const body = new FormData()
   for (const file of files) body.append('files', file)
-  body.set('mode', mode)
-  body.set('autoCleanse', 'true')
-  if (name) body.set('name', name)
-  if (description) body.set('description', description)
+  body.set('mode', 'extract')
+  body.set('autoCleanse', 'false')
   return apiRequest('/api/datasets/upload', { method: 'POST', body, signal })
 }
 

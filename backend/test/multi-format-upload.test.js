@@ -38,6 +38,38 @@ describe('Multi-Format Dataset Upload (.xlsx, .zip, .json, multipart multi-CSV) 
     await srv.close()
   })
 
+  it('extracts raw CSVs for validation without cleaning, rejecting data issues or saving', async () => {
+    const files = { ...dataASampleFiles, teacher: 'teacher_id,teacher_name,role\nT1,A, Teacher \nT1,A, Teacher \nT1,B,Teacher\n,,\n' }
+    const form = new FormData()
+    form.set('mode', 'extract')
+    for (const [key, text] of Object.entries(files)) {
+      form.append('files', new Blob([text], { type: 'text/csv' }), `${key}.csv`)
+    }
+    const before = await jar.request('GET', '/api/datasets')
+    const result = await postForm(jar, '/api/datasets/upload', form)
+    assert.equal(result.status, 200)
+    assert.equal(result.data.detectedFormat, 'csv_multipart')
+    assert.equal(result.data.autoCleanse, false)
+    assert.deepEqual(result.data.files, files)
+    assert.equal(result.data.dataset, undefined)
+    const after = await jar.request('GET', '/api/datasets')
+    assert.deepEqual(after.data.datasets, before.data.datasets)
+  })
+
+  it('keeps blank Excel rows and untrimmed values at their original positions on extraction', async () => {
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('teacher')
+    sheet.addRow(['teacher_id', 'teacher_name', 'role'])
+    sheet.addRow(['T1', 'A', ' Teacher '])
+    sheet.getRow(4).values = ['T1', 'A', ' Teacher ']
+    const form = new FormData()
+    form.set('mode', 'extract')
+    form.append('files', new Blob([await workbook.xlsx.writeBuffer()]), 'example.xlsx')
+    const result = await postForm(jar, '/api/datasets/upload', form)
+    assert.equal(result.status, 200)
+    assert.equal(result.data.files.teacher, 'teacher_id,teacher_name,role\nT1,A, Teacher \n,,\nT1,A, Teacher \n')
+  })
+
   it('downloads 7-sheet Excel input template (?format=xlsx) with all required headers', async () => {
     const res = await jar.request('GET', '/api/datasets/templates?format=xlsx', {
       responseType: 'buffer',
