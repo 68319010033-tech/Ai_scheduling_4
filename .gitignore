@@ -1,0 +1,24 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*serviceKey*.json
+*ServiceKey*.json
+*firebase-adminsdk*.json
+*.pem
+id_rsa
+
+# Dependencies & Python venvs
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Logs, Build & OS artifacts
+*.log
+npm-debug.log*
+coverage/
+dist/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,481 @@
+{
+  "info": {
+    "_postman_id": "ai-scheduling-4-postman-v21",
+    "name": "AI Scheduling 4 — Backend API (AI60-FINAL)",
+    "description": "Importable Postman v2.1 collection for AI Scheduling 4 Backend API (Express 5 ESM + OR-Tools CP-SAT + Firebase RTDB). Cookies are handled automatically by Postman/Thunder Client.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "demoEmail", "value": "demo@example.com" },
+    { "key": "demoPassword", "value": "ChangeMe123!" },
+    { "key": "datasetId", "value": "" },
+    { "key": "datasetVersion", "value": "1" },
+    { "key": "jobId", "value": "" },
+    { "key": "scheduleId", "value": "" },
+    { "key": "scheduleVersion", "value": "1" },
+    { "key": "benchmarkId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01 Health & Public",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Request-Id", "value": "postman-health-1" }],
+            "url": "{{baseUrl}}/api/health"
+          }
+        },
+        {
+          "name": "Auth Config",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/auth/config"
+          }
+        },
+        {
+          "name": "List CSV Templates (JSON)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/templates"
+          }
+        },
+        {
+          "name": "Download output_template.csv",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/templates?file=output_template&format=csv"
+          }
+        },
+        {
+          "name": "List Built-In Samples (Small/Medium/Large/DATA_A)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/samples"
+          }
+        },
+        {
+          "name": "Preview Official DATA_A Sample",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/samples/data_a?autoCleanse=true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Auth",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"name\": \"Demo Contestant\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"password\": \"{{demoPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Get Current User (/me)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/auth/me"
+          }
+        },
+        {
+          "name": "Refresh Auth Cookies",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/auth/refresh"
+          }
+        },
+        {
+          "name": "Google Sign-In",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"<google-id-token-from-gsi>\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/google"
+          }
+        },
+        {
+          "name": "Forgot Password (Brevo)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/forgot-password"
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"<reset-token-from-email>\",\n  \"newPassword\": \"NewPassword456!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/reset-password"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Datasets & Cleansing",
+      "item": [
+        {
+          "name": "Preview Dataset (Dry-Run Audit & Cleansing)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sampleId\": \"data_a\",\n  \"autoCleanse\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/datasets/preview"
+          }
+        },
+        {
+          "name": "Import Dataset (Official DATA_A)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.dataset?.id) pm.collectionVariables.set('datasetId', json.dataset.id);",
+                  "  if (json.dataset?.version) pm.collectionVariables.set('datasetVersion', String(json.dataset.version));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sampleId\": \"data_a\",\n  \"name\": \"DATA_A Official\",\n  \"autoCleanse\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/datasets"
+          }
+        },
+        {
+          "name": "List My Datasets",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets"
+          }
+        },
+        {
+          "name": "Get Dataset Detail",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/{{datasetId}}?includeRows=true"
+          }
+        },
+        {
+          "name": "Update Dataset Metadata (Optimistic Version)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.dataset?.version) pm.collectionVariables.set('datasetVersion', String(json.dataset.version));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{datasetVersion}},\n  \"name\": \"DATA_A Official (Updated)\"\n}"
+            },
+            "url": "{{baseUrl}}/api/datasets/{{datasetId}}"
+          }
+        },
+        {
+          "name": "Download Cleansing Log CSV",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/{{datasetId}}/cleansing-log?format=csv"
+          }
+        },
+        {
+          "name": "Download Cleaned teacher.csv",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/datasets/{{datasetId}}/files/teacher"
+          }
+        },
+        {
+          "name": "Soft-Delete Dataset",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/datasets/{{datasetId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Async Jobs",
+      "item": [
+        {
+          "name": "Enqueue Scheduling Job (All 5 Toggleable Rules A-E)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 202 || pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.job?.id) pm.collectionVariables.set('jobId', json.job.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "postman-solve-{{$timestamp}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"datasetId\": \"{{datasetId}}\",\n  \"specialRules\": [\"A\", \"B\", \"C\", \"D\", \"E\"],\n  \"strategy\": \"agentic\",\n  \"seed\": 42,\n  \"timeLimitSec\": 20,\n  \"optimizeSoft\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/jobs"
+          }
+        },
+        {
+          "name": "Get FIFO Queue Status",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/queue/status"
+          }
+        },
+        {
+          "name": "List My Jobs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs"
+          }
+        },
+        {
+          "name": "Poll Job Status & Agent Trace",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.job?.scheduleId) {",
+                  "    pm.collectionVariables.set('scheduleId', json.job.scheduleId);",
+                  "    pm.collectionVariables.set('scheduleVersion', '1');",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}"
+          }
+        },
+        {
+          "name": "Cancel Job",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Schedules, Edits & Exports",
+      "item": [
+        {
+          "name": "List My Schedules",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/schedules"
+          }
+        },
+        {
+          "name": "Get Schedule Detail (Group Grid View)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}?view=group"
+          }
+        },
+        {
+          "name": "Re-Validate Schedule (Independent JS Verifier)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"specialRules\": [\"A\", \"B\", \"C\", \"D\", \"E\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}/validate"
+          }
+        },
+        {
+          "name": "Manual Edit Preview (dryRun=true)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dryRun\": true,\n  \"edits\": [\n    { \"op\": \"update\", \"index\": 0, \"timeslot_id\": \"5\" }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}/edit"
+          }
+        },
+        {
+          "name": "Undo Last Schedule Edit",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.schedule?.version) pm.collectionVariables.set('scheduleVersion', String(json.schedule.version));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{scheduleVersion}}\n}"
+            },
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}/undo"
+          }
+        },
+        {
+          "name": "Export Judging output.csv (Strict 5 Columns)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}/export?format=csv"
+          }
+        },
+        {
+          "name": "Export Multi-Sheet Excel (.xlsx)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}/export?format=xlsx"
+          }
+        },
+        {
+          "name": "Export Printable HTML (By Group)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}/export?format=html&view=group"
+          }
+        },
+        {
+          "name": "Export Full JSON Report & KPIs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/schedules/{{scheduleId}}/export?format=json"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 AI vs Baseline Benchmark",
+      "item": [
+        {
+          "name": "Compare Greedy Baseline vs Agentic CP-SAT",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.benchmark?.id) pm.collectionVariables.set('benchmarkId', json.benchmark.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"datasetId\": \"{{datasetId}}\",\n  \"specialRules\": [\"A\", \"B\", \"C\", \"D\", \"E\"],\n  \"seed\": 42,\n  \"timeLimitSec\": 15\n}"
+            },
+            "url": "{{baseUrl}}/api/benchmarks/compare"
+          }
+        },
+        {
+          "name": "List My Benchmarks",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/benchmarks"
+          }
+        },
+        {
+          "name": "Get Benchmark Detail",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/benchmarks/{{benchmarkId}}"
+          }
+        }
+      ]
+    }
+  ]
+}
