@@ -66,8 +66,8 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
       :title="tr('คู่มือการใช้งานและชุดข้อมูลตัวอย่าง', 'User Guide & Sample Datasets')"
       :description="
         tr(
-          'แนะนำขั้นตอนการเตรียมไฟล์ข้อมูล 7 ตาราง เงื่อนไขการจัดตารางมาตรฐานและเงื่อนไขเสริม พร้อมชุดข้อมูลตัวอย่างให้ทดลองใช้งานได้ทันที',
-          'Learn how to prepare your 7 CSV data files, review standard & optional scheduling rules, and try ready-to-use sample datasets.',
+          'เตรียมข้อมูล 7 ตารางตามชื่อและคอลัมน์ด้านล่าง เมื่อล็อกอินออนไลน์แล้ว เลือก CSV 7 ไฟล์พร้อมกัน หรือเลือกไฟล์เดียวแบบ Excel 7 ชีต (.xlsx), ZIP ที่รวม CSV หรือ JSON ที่มีข้อมูลทั้ง 7 ตาราง',
+          'Use the seven table names and columns below. Sign in online to upload 7 CSV files together, one 7-sheet Excel workbook (.xlsx), a ZIP of CSV files or a JSON bundle with all 7 tables.',
         )
       "
     >

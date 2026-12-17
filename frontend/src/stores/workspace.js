@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { applyIssueFix, executeSafeAutoFixAll } from '../lib/autoCorrect.js'
+import { mapBackendCleansingLog } from '../lib/cleaningPreview.js'
 import { mapRowsToSchema, parseCsvText } from '../lib/csv.js'
 import {
   createSizedSampleDatasets,
@@ -409,16 +410,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     backendDatasetName.value = rec.name
     backendDatasetDirty.value = false
     undoStack.value = []
-    cleansingLog.value = (rec.cleansingLog || []).map((c) => ({
-      timestamp: rec.createdAt || new Date().toISOString(),
-      source: 'backend-cleanse',
-      table: String(c.file || '').replace(/\.csv$/, ''),
-      row: c.row_number,
-      field: c.field,
-      before: c.original_value,
-      after: c.corrected_value,
-      reason: c.reason,
-    }))
+    cleansingLog.value = mapBackendCleansingLog(rec.cleansingLog, rec.createdAt)
     clearStaleSchedule()
     return rec
   }
@@ -516,7 +508,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const { datasets: next, logs, fixedCount } = executeSafeAutoFixAll(datasets.value)
     if (fixedCount > 0) {
       datasets.value = next
-      cleansingLog.value.push(...logs)
+      cleansingLog.value = cleansingLog.value.concat(logs)
       markDatasetDirty()
       clearStaleSchedule()
     } else {

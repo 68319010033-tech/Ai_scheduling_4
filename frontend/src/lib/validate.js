@@ -183,7 +183,6 @@ export function validateDatasets(datasets) {
             code: 'BLANK_ROW',
             category: 'auto',
             fixType: 'delete_row',
-            rowSummary: '(แถวว่าง)',
             messageTh: `แถวที่ ${rowIndex + 1} เป็นแถวว่างทั้งหมด สามารถลบออกอัตโนมัติได้`,
             messageEn: `Row ${rowIndex + 1} is completely blank and can be safely removed.`,
           }),
@@ -232,8 +231,8 @@ export function validateDatasets(datasets) {
             fixType: 'delete_row',
             duplicateOfRow: firstIdx + 1,
             rowSummary: previewValues,
-            messageTh: `แถวที่ ${rowIndex + 1} มีข้อมูลซ้ำกับแถวที่ ${firstIdx + 1} ทุกคอลัมน์ — สามารถลบแถวซ้ำออกอัตโนมัติได้`,
-            messageEn: `Row ${rowIndex + 1} is an exact duplicate of row ${firstIdx + 1} — can be safely removed.`,
+            messageTh: `หลังตัดช่องว่างแล้ว ข้อมูลทุกช่องตรงกับแถวที่ ${firstIdx + 1}`,
+            messageEn: `All values match row ${firstIdx + 1} after trimming.`,
           }),
         )
         return

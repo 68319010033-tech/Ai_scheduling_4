@@ -228,7 +228,7 @@ async function handleDeleteSaved(snap) {
       <p class="mt-1 text-sm text-slate-600">
         {{
           !ws.isAllDatasetsLoaded
-            ? tr('กรุณานำเข้าข้อมูลให้ครบทั้ง 7 ไฟล์ก่อน', 'Please upload all 7 CSV files first.')
+            ? tr('กรุณานำเข้าข้อมูลให้ครบทั้ง 7 ตารางก่อน', 'Please import all 7 tables first.')
             : tr(`พบรายการต้องทำความสะอาด/ตรวจสอบ ${ws.validationReport.totalCount} รายการ กรุณาจัดการในหน้าตรวจสอบก่อน`, `${ws.validationReport.totalCount} data quality items must be resolved in Validate first.`)
         }}
       </p>
@@ -238,7 +238,7 @@ async function handleDeleteSaved(snap) {
           class="btn-ghost"
           @click="router.push(!ws.isAllDatasetsLoaded ? '/upload' : '/validate')"
         >
-          {{ !ws.isAllDatasetsLoaded ? tr('ไปหน้านำเข้า 7 ไฟล์', 'Go to Upload') : tr('ไปหน้าตรวจสอบข้อมูล', 'Go to Validate') }}
+          {{ !ws.isAllDatasetsLoaded ? tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') : tr('ไปหน้าตรวจสอบข้อมูล', 'Go to Validate') }}
         </button>
         <button
           v-if="!ws.isAllDatasetsLoaded"
