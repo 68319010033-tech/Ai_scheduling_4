@@ -68,7 +68,7 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
       </button>
       <button type="button" class="btn" @click="sampleModal?.open()">
         <FileSpreadsheet class="size-4" />
-        <span>{{ tr('ดู/ดาวน์โหลดไฟล์ตัวอย่าง', 'Preview & Download Samples') }}</span>
+        <span>{{ tr('แม่แบบ 7 ไฟล์ / ตัวอย่าง', '7 CSV Templates & Samples') }}</span>
       </button>
     </WorkflowHeader>
 
