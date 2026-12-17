@@ -1,8 +1,7 @@
 services:
   - type: web
-    name: ai-scheduling-4-backend
+    name: ai-scheduling-4
     runtime: docker
-    rootDir: backend
     dockerfilePath: ./Dockerfile
     plan: free
     healthCheckPath: /api/health
@@ -11,9 +10,11 @@ services:
       - key: NODE_ENV
         value: production
       - key: DB_ADAPTER
-        value: firebase
+        value: memory
+      - key: FRONTEND_DIST
+        value: /app/frontend_dist
       - key: COOKIE_SAMESITE
-        value: none
+        value: lax
       - key: COOKIE_SECURE
         value: "true"
       - key: ACCESS_TTL_SEC
