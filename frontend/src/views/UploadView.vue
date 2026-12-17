@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowRight,
-  Check,
   CheckCircle2,
   ChevronDown,
   Cloud,
@@ -13,7 +12,6 @@ import {
   Sparkles,
   Trash2,
   UploadCloud,
-  X,
 } from 'lucide-vue-next'
 import SampleFilesModal from '../components/SampleFilesModal.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
@@ -37,39 +35,26 @@ const fileInput = ref(null)
 const singleFileInput = ref(null)
 const pendingSingleKey = ref(null)
 
-// Staging Preview Queue (Rubric Input: "มีพรีวิวหรือสรุปข้อมูลก่อนบันทึก" 2 pts)
-const stagedFiles = ref([]) // [{ id, key, fileName, rows, headers, whitespaceCount, ok, error }]
-const activePreviewId = ref(null)
 const uploadFeedback = ref([])
 const sampleModal = ref(null)
 const modalRef = ref(null)
 
 const summary = computed(() => ws.validationReport.summary)
-const activeStaged = computed(
-  () => stagedFiles.value.find((f) => f.id === activePreviewId.value) || stagedFiles.value[0] || null,
-)
-const validStagedCount = computed(() => stagedFiles.value.filter((f) => f.ok).length)
 
-async function stageFiles(fileList, forcedKey = null) {
+async function importFiles(fileList, forcedKey = null) {
   const files = Array.from(fileList || [])
   if (files.length === 0) return
 
-  const nextItems = []
+  const results = []
   for (const file of files) {
     try {
       const text = await file.text()
       const { headers, rows } = parseCsvText(text)
       const detected = forcedKey || detectDatasetType(headers, file.name)
       if (!detected) {
-        nextItems.push({
-          id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        results.push({
           ok: false,
-          key: null,
-          fileName: file.name,
-          headers,
-          rows: [],
-          whitespaceCount: 0,
-          error: tr(
+          message: tr(
             `ไม่รู้จักโครงสร้างหัวตารางของ "${file.name}" (พบคอลัมน์: ${headers.join(', ') || 'ว่าง'})`,
             `Unrecognized CSV headers in "${file.name}" (found: ${headers.join(', ') || 'empty'})`,
           ),
@@ -77,71 +62,33 @@ async function stageFiles(fileList, forcedKey = null) {
         continue
       }
       const normalized = mapRowsToSchema(detected, rows)
-      let wsCount = 0
-      for (const r of normalized) {
-        for (const v of Object.values(r)) {
-          if (String(v) !== String(v).trim()) wsCount += 1
-        }
-      }
-      nextItems.push({
-        id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ws.setTableRows(detected, normalized, file.name)
+      const schema = DATASET_SCHEMAS[detected]
+      results.push({
         ok: true,
-        key: detected,
-        fileName: file.name,
-        headers,
-        rows: normalized,
-        whitespaceCount: wsCount,
-        error: '',
+        message: tr(
+          `นำเข้า "${file.name}" → ${schema.fileName} (${normalized.length} แถว) สำเร็จ`,
+          `Imported "${file.name}" → ${schema.fileName} (${normalized.length} rows)`,
+        ),
       })
     } catch {
-      nextItems.push({
-        id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      results.push({
         ok: false,
-        key: null,
-        fileName: file.name,
-        headers: [],
-        rows: [],
-        whitespaceCount: 0,
-        error: tr(`อ่านไฟล์ "${file.name}" ไม่สำเร็จ`, `Failed to read "${file.name}"`),
+        message: tr(`อ่านไฟล์ "${file.name}" ไม่สำเร็จ`, `Failed to read "${file.name}"`),
       })
     }
   }
 
-  stagedFiles.value = nextItems
-  activePreviewId.value = nextItems[0]?.id || null
-}
-
-function confirmSaveStaged() {
-  const savedMessages = []
-  for (const item of stagedFiles.value) {
-    if (!item.ok || !item.key) continue
-    ws.setTableRows(item.key, item.rows, item.fileName)
-    const schema = DATASET_SCHEMAS[item.key]
-    savedMessages.push({
-      ok: true,
-      message: tr(
-        `บันทึก "${item.fileName}" → ${schema.fileName} (${item.rows.length} แถว) สำเร็จ`,
-        `Saved "${item.fileName}" → ${schema.fileName} (${item.rows.length} rows)`,
-      ),
-    })
-  }
-  uploadFeedback.value = savedMessages
-  stagedFiles.value = []
-  activePreviewId.value = null
-}
-
-function discardStaged() {
-  stagedFiles.value = []
-  activePreviewId.value = null
+  uploadFeedback.value = results
 }
 
 function handleDrop(event) {
   isDragging.value = false
-  stageFiles(event.dataTransfer?.files)
+  importFiles(event.dataTransfer?.files)
 }
 
 function handleMultiPick(event) {
-  stageFiles(event.target.files)
+  importFiles(event.target.files)
   event.target.value = ''
 }
 
@@ -153,7 +100,7 @@ function triggerSingleUpload(key) {
 function handleSinglePick(event) {
   const key = pendingSingleKey.value
   pendingSingleKey.value = null
-  if (key) stageFiles(event.target.files, key)
+  if (key) importFiles(event.target.files, key)
   event.target.value = ''
 }
 
@@ -178,7 +125,6 @@ async function handleClearAll() {
   )
   if (ok) {
     ws.clearAllDatasets()
-    stagedFiles.value = []
     uploadFeedback.value = []
   }
 }
@@ -186,7 +132,6 @@ async function handleClearAll() {
 function handleLoadSample({ size, withFormattingDefects = false }) {
   sampleMenuOpen.value = false
   ws.loadSampleData(size, { withFormattingDefects })
-  stagedFiles.value = []
   const sizeLabelTh = size === 'small' ? 'เล็ก' : size === 'medium' ? 'กลาง' : 'ใหญ่'
   uploadFeedback.value = [
     {
@@ -203,7 +148,6 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
   loadingBackendSample.value = true
   try {
     const bundle = await ws.loadSampleFromBackend(sampleId, { autoCleanse: false })
-    stagedFiles.value = []
     uploadFeedback.value = [
       {
         ok: true,
@@ -249,11 +193,11 @@ onBeforeUnmount(() => {
 <template>
   <div class="workspace">
     <WorkflowHeader
-      :title="tr('นำเข้าข้อมูล 7 ไฟล์ CSV (พร้อมพรีวิวก่อนบันทึก)', 'Upload 7 CSV Datasets (With Pre-Save Preview)')"
+      :title="tr('นำเข้าข้อมูล 7 ไฟล์ CSV', 'Upload 7 CSV Datasets')"
       :description="
         tr(
-          'ลากวางไฟล์ข้อมูล CSV ทั้ง 7 ตารางพร้อมกัน ระบบจะตรวจหัวตารางและแสดงพรีวิวก่อนบันทึก พร้อมเก็บข้อมูลต้นฉบับไว้ตรวจสอบคุณภาพในขั้นถัดไป',
-          'Drop all 7 CSV files at once. Auto-detects columns, previews rows before saving, and keeps original data for quality checks.',
+          'ลากวางหรือเลือกไฟล์ข้อมูล CSV ทั้ง 7 ตารางพร้อมกัน ระบบจะตรวจหัวตารางและบันทึกเข้าสู่ระบบทันที เพื่อให้คุณไปขั้นตอนตรวจสอบข้อมูลต่อได้อย่างรวดเร็ว',
+          'Drop or select all 7 CSV files at once. Auto-detects headers and imports immediately so you can proceed directly to Validate.',
         )
       "
     >
@@ -357,7 +301,7 @@ onBeforeUnmount(() => {
           <UploadCloud class="size-7" />
         </div>
         <h2 class="mt-3 text-lg font-bold">
-          {{ tr('ลากวางไฟล์ CSV ทั้ง 7 ไฟล์ที่นี่ เพื่อพรีวิวก่อนบันทึก', 'Drag & drop all 7 CSV files here to preview before saving') }}
+          {{ tr('ลากวางไฟล์ CSV ทั้ง 7 ไฟล์ที่นี่ เพื่อนำเข้าทันที', 'Drag & drop all 7 CSV files here to import immediately') }}
         </h2>
         <p class="mt-1 max-w-2xl text-xs text-slate-600">
           {{
@@ -391,124 +335,15 @@ onBeforeUnmount(() => {
         <div
           v-for="(item, idx) in uploadFeedback"
           :key="idx"
-          class="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800"
+          class="rounded-xl border px-3 py-2 text-xs font-medium"
+          :class="
+            item.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          "
         >
           {{ item.message }}
         </div>
-      </div>
-    </section>
-
-    <!-- Pre-Save Preview Staging Panel (Rubric Input 2 pts) -->
-    <section v-if="stagedFiles.length > 0" class="card mt-5 border-2 border-primary-600 bg-emerald-50/25">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div class="flex items-center gap-2.5">
-          <div class="icon-tile"><Eye class="size-5" /></div>
-          <div>
-            <p class="section-label">{{ tr('พรีวิวก่อนบันทึกเข้าสู่ระบบ', 'PRE-SAVE IMPORT PREVIEW') }}</p>
-            <h2 class="text-base font-bold">
-              {{
-                tr(
-                  `ตรวจพบ ${validStagedCount} / ${stagedFiles.length} ไฟล์ที่ตรงโครงสร้าง — กดยืนยันเพื่อบันทึก`,
-                  `Detected ${validStagedCount} / ${stagedFiles.length} valid schema file(s) — Confirm to save`,
-                )
-              }}
-            </h2>
-          </div>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs" @click="discardStaged">
-            <X class="size-4" />
-            <span>{{ tr('ยกเลิก', 'Discard') }}</span>
-          </button>
-          <button
-            type="button"
-            class="btn min-h-9 rounded-xl px-4 py-1.5 text-xs"
-            :disabled="validStagedCount === 0"
-            @click="confirmSaveStaged"
-          >
-            <Check class="size-4" />
-            <span>{{ tr(`ยืนยันบันทึก ${validStagedCount} ไฟล์เข้าสู่ระบบ`, `Confirm Save ${validStagedCount} File(s)`) }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Staged File Pills -->
-      <div class="mt-3 flex flex-wrap gap-1.5">
-        <button
-          v-for="item in stagedFiles"
-          :key="item.id"
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
-          :class="
-            activeStaged?.id === item.id
-              ? 'border-primary-700 bg-primary-700 text-white'
-              : item.ok
-                ? 'border-emerald-200 bg-white text-slate-700 hover:bg-emerald-50'
-                : 'border-red-300 bg-red-50 text-red-700'
-          "
-          @click="activePreviewId = item.id"
-        >
-          <span>{{ item.fileName }}</span>
-          <span v-if="item.ok" class="opacity-80">({{ item.rows.length }})</span>
-        </button>
-      </div>
-
-      <!-- Active Preview Detail -->
-      <div v-if="activeStaged" class="mt-4">
-        <div v-if="!activeStaged.ok" class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-          {{ activeStaged.error }}
-        </div>
-        <template v-else>
-          <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            <span>
-              {{ tr('จับคู่ตาราง:', 'Mapped Schema:') }}
-              <strong class="font-mono text-primary-700">{{ DATASET_SCHEMAS[activeStaged.key].fileName }}</strong>
-              • {{ tr(`ทั้งหมด ${activeStaged.rows.length} แถว`, `${activeStaged.rows.length} rows`) }}
-            </span>
-            <span
-              v-if="activeStaged.whitespaceCount > 0"
-              class="status-chip bg-amber-50 text-amber-800"
-            >
-              {{
-                tr(
-                  `พบช่องว่างหน้า/หลัง ${activeStaged.whitespaceCount} ช่อง (แก้ได้ในหน้าตรวจสอบ)`,
-                  `${activeStaged.whitespaceCount} cell(s) have extra whitespace (fixable in Validate)`,
-                )
-              }}
-            </span>
-          </div>
-
-          <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-            <table class="w-full border-collapse text-left text-xs font-table">
-              <thead class="bg-slate-50 text-slate-600">
-                <tr>
-                  <th
-                    v-for="col in DATASET_SCHEMAS[activeStaged.key].columns"
-                    :key="col"
-                    class="border-b border-slate-200 px-3 py-2 font-semibold"
-                  >
-                    {{ col }}
-                  </th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                <tr v-for="(row, rIdx) in activeStaged.rows.slice(0, 5)" :key="rIdx">
-                  <td
-                    v-for="col in DATASET_SCHEMAS[activeStaged.key].columns"
-                    :key="col"
-                    class="px-3 py-1.5 font-mono"
-                    :class="String(row[col]) !== String(row[col]).trim() ? 'bg-amber-50 text-amber-900' : ''"
-                  >
-                    {{ row[col] }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="mt-1.5 text-[11px] text-slate-500">
-            {{ tr('แสดงพรีวิว 5 แถวแรก (ช่องสีเหลืองคือช่องที่มีช่องว่างหน้า/หลัง)', 'Showing first 5 rows (amber highlights leading/trailing spaces).') }}
-          </p>
-        </template>
       </div>
     </section>
 
