@@ -121,7 +121,7 @@ async function handleBackendServerExport(format) {
     await downloadBackendScheduleExport(ws.scheduleResult.backendScheduleId, format)
   } catch (err) {
     await modalRef.value?.notify(
-      err?.message || tr('ไม่สามารถดาวน์โหลดไฟล์จาก Backend ได้', 'Failed to download export from Backend.'),
+      err?.message || tr('ไม่สามารถดาวน์โหลดไฟล์จากเซิร์ฟเวอร์ได้ในขณะนี้', 'Failed to download export from server.'),
       { title: tr('ดาวน์โหลดไม่สำเร็จ', 'Download Failed'), tone: 'error' },
     )
   } finally {
@@ -169,17 +169,17 @@ function handleDownloadAuditReport() {
 <template>
   <div class="workspace">
     <WorkflowHeader
-      :title="tr('ส่งออกไฟล์ผลลัพธ์ (output.csv) และเอกสารทางการ', 'Export Official output.csv & Formal Documents')"
+      :title="tr('ส่งออกตารางเรียนและเอกสารทางการ', 'Export Timetables & Formal Documents')"
       :description="
         tr(
-          'ดาวน์โหลด output.csv 5 คอลัมน์เป๊ะตามเกณฑ์ตรวจคะแนน AI60-FINAL พร้อม Excel (.xlsx), Word (.docx), PDF โหลดตรง และหลักฐานการตรวจสอบ/เปรียบเทียบ',
-          'Download exact 5-column AI60-FINAL grading output.csv plus styled Excel, Word, direct PDF, Cleaned ZIP, and audit/benchmark evidence.',
+          'ดาวน์โหลดไฟล์ข้อมูลตารางเรียนมาตรฐาน (output.csv) พร้อมเอกสาร Excel (.xlsx), Word (.docx), PDF พร้อมพิมพ์ และรายงานสรุปผลการตรวจสอบ',
+          'Download standard timetable CSV (output.csv) plus styled Excel, Word, direct PDF documents, and verification reports.',
         )
       "
     >
       <button type="button" class="btn-ghost" @click="handleDownloadTemplate">
         <Download class="size-4" />
-        <span>{{ tr('โหลดแม่แบบ output_template.csv', 'output_template.csv') }}</span>
+        <span>{{ tr('โหลดแม่แบบไฟล์ผลลัพธ์', 'Output Template (.csv)') }}</span>
       </button>
     </WorkflowHeader>
 
@@ -200,7 +200,7 @@ function handleDownloadAuditReport() {
     </div>
 
     <template v-else>
-      <!-- Official Grading File Hero Card: output.csv (5 Exact Columns!) -->
+      <!-- Standard CSV Export Hero Card -->
       <section class="card border-2 border-primary-700 bg-emerald-50/35">
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="flex items-start gap-3.5">
@@ -210,7 +210,7 @@ function handleDownloadAuditReport() {
             <div>
               <div class="flex flex-wrap items-center gap-2">
                 <span class="status-chip bg-primary-700 text-white">
-                  {{ tr('ไฟล์หลักสำหรับส่งตรวจคะแนน (ข้อ 9)', 'OFFICIAL GRADING FILE (SECTION 9)') }}
+                  {{ tr('ไฟล์ข้อมูลตารางเรียนมาตรฐาน', 'STANDARD TIMETABLE CSV') }}
                 </span>
                 <span
                   v-if="ws.liveAudit"
@@ -221,13 +221,13 @@ function handleDownloadAuditReport() {
                   <span>
                     {{
                       ws.liveAudit.passed
-                        ? tr(`ผ่านครบ H1–H10 • ${ws.scheduleResult.entries.length} แถว`, `H1–H10 Passed • ${ws.scheduleResult.entries.length} rows`)
+                        ? tr(`ผ่านครบทุกเงื่อนไข • ${ws.scheduleResult.entries.length} แถว`, `All Rules Passed • ${ws.scheduleResult.entries.length} rows`)
                         : tr(`พบ ${ws.liveAudit.totalViolations} ข้อขัดแย้ง`, `${ws.liveAudit.totalViolations} violations`)
                     }}
                   </span>
                 </span>
               </div>
-              <h2 class="mt-2 text-lg font-bold">output.csv (UTF-8 • 5 คอลัมน์ตามลำดับเป๊ะ ห้ามเพิ่มคอลัมน์)</h2>
+              <h2 class="mt-2 text-lg font-bold">{{ tr('output.csv (UTF-8 • 5 คอลัมน์มาตรฐาน)', 'output.csv (UTF-8 • 5 Standard Columns)') }}</h2>
               <p class="mt-0.5 font-mono text-xs text-primary-700">
                 {{ OUTPUT_CSV_COLUMNS.join(',') }}
               </p>
@@ -236,7 +236,7 @@ function handleDownloadAuditReport() {
 
           <button type="button" class="btn" @click="handleDownloadOutputCsv">
             <Download class="size-4" />
-            <span>{{ tr('ดาวน์โหลด output.csv ทันที', 'Download output.csv') }}</span>
+            <span>{{ tr('ดาวน์โหลด output.csv', 'Download output.csv') }}</span>
           </button>
         </div>
 
@@ -262,8 +262,8 @@ function handleDownloadAuditReport() {
         <p class="mt-1.5 text-[11px] text-slate-600">
           {{
             tr(
-              `พรีวิว 5 แถวแรกจากทั้งหมด ${ws.scheduleResult.entries.length} แถว — อ้างอิงรหัสจริงทั้งหมด (H8) ไม่มีคาบพัก/คาบว่าง`,
-              `Previewing 5 of ${ws.scheduleResult.entries.length} rows — authentic imported IDs only (H8), no break/empty rows.`,
+              `พรีวิว 5 แถวแรกจากทั้งหมด ${ws.scheduleResult.entries.length} แถว — ใช้รหัสอ้างอิงจริงทั้งหมด ไม่มีคาบพักหรือคาบว่าง`,
+              `Previewing 5 of ${ws.scheduleResult.entries.length} rows — authentic imported IDs only, excluding breaks/empty slots.`,
             )
           }}
         </p>
@@ -329,15 +329,15 @@ function handleDownloadAuditReport() {
         </article>
       </section>
 
-      <!-- Backend Direct Server Exports (when schedule generated via Backend :4000) -->
+      <!-- Additional Server Exports -->
       <section v-if="hasBackendSchedule" class="card mt-5 border-emerald-200 bg-emerald-50/35">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2.5">
             <div class="icon-tile !bg-white"><Cloud class="size-5" /></div>
             <div>
-              <p class="section-label">{{ tr('ส่งออกตรงจากเซิร์ฟเวอร์ BACKEND', 'DIRECT BACKEND SERVER EXPORTS') }}</p>
+              <p class="section-label">{{ tr('รูปแบบส่งออกเพิ่มเติม', 'ADDITIONAL SERVER EXPORTS') }}</p>
               <h2 class="text-base font-bold">
-                {{ tr(`Schedule ID: ${ws.scheduleResult.backendScheduleId} (v${ws.scheduleResult.backendScheduleVersion || 1})`, `Schedule ID: ${ws.scheduleResult.backendScheduleId} (v${ws.scheduleResult.backendScheduleVersion || 1})`) }}
+                {{ tr(`ชุดตารางเวอร์ชัน ${ws.scheduleResult.backendScheduleVersion || 1}`, `Schedule Version ${ws.scheduleResult.backendScheduleVersion || 1}`) }}
               </h2>
             </div>
           </div>
@@ -349,7 +349,7 @@ function handleDownloadAuditReport() {
               @click="handleBackendServerExport('xlsx')"
             >
               <FileSpreadsheet class="size-3.5" />
-              <span>{{ tr('Backend Excel (5 ชีต)', 'Backend Excel (5 Sheets)') }}</span>
+              <span>{{ tr('Excel รวมทุกมุมมอง (5 ชีต)', 'Summary Excel (5 Sheets)') }}</span>
             </button>
             <button
               type="button"
@@ -358,7 +358,7 @@ function handleDownloadAuditReport() {
               @click="handleBackendServerExport('html')"
             >
               <FileCode2 class="size-3.5" />
-              <span>{{ tr('A4 Printable HTML', 'A4 Printable HTML') }}</span>
+              <span>{{ tr('หน้าเว็บพร้อมพิมพ์ (A4 HTML)', 'Printable A4 HTML') }}</span>
             </button>
             <button
               type="button"
@@ -367,7 +367,7 @@ function handleDownloadAuditReport() {
               @click="handleBackendServerExport('json')"
             >
               <FileJson class="size-3.5" />
-              <span>{{ tr('Backend JSON Report', 'Backend JSON Report') }}</span>
+              <span>{{ tr('รายงานข้อมูล (.json)', 'Schedule Report (.json)') }}</span>
             </button>
             <button
               v-if="ws.backendDatasetId"
@@ -376,27 +376,27 @@ function handleDownloadAuditReport() {
               @click="handleBackendCleansingLogCsv"
             >
               <Download class="size-3.5" />
-              <span>{{ tr('Backend CLEANSING_LOG.csv', 'Backend CLEANSING_LOG.csv') }}</span>
+              <span>{{ tr('ประวัติการล้างข้อมูล (.csv)', 'Cleaning Log (.csv)') }}</span>
             </button>
           </div>
         </div>
       </section>
 
-      <!-- Competition Evidence Exports (Section 10 Deliverables) -->
+      <!-- Data Bundle & Reports -->
       <section class="card mt-5">
-        <p class="section-label">{{ tr('หลักฐานประกอบการส่งผลงาน (ข้อ 10)', 'COMPETITION EVIDENCE DELIVERABLES (SECTION 10)') }}</p>
+        <p class="section-label">{{ tr('ชุดข้อมูลและรายงานสรุปเพิ่มเติม', 'DATA BUNDLE & AUDIT REPORTS') }}</p>
         <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p class="text-xs text-slate-600">
-            {{ tr('ส่งออกข้อมูลหลังทำความสะอาดทั้ง 7 ไฟล์ + CLEANSING_LOG.csv และรายงานผลการตรวจสอบ H1–H10 / เปรียบเทียบ Baseline vs AI', 'Export all 7 cleaned CSVs + CLEANSING_LOG.csv and the complete H1–H10 audit & Baseline vs AI benchmark JSON.') }}
+            {{ tr('ดาวน์โหลดไฟล์ข้อมูลทั้ง 7 ตารางหลังทำความสะอาดพร้อมประวัติการแก้ไข และรายงานสรุปผลการตรวจสอบตารางเรียน', 'Download all 7 cleaned CSV files with edit history and the complete verification & comparison report.') }}
           </p>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="btn-ghost" @click="handleDownloadCleanedZip">
               <Archive class="size-4" />
-              <span>{{ tr('โหลด Cleaned ZIP + CLEANSING_LOG', 'Cleaned ZIP + Log') }}</span>
+              <span>{{ tr('ชุดไฟล์ที่ทำความสะอาดแล้ว (.zip)', 'Cleaned Data Bundle (.zip)') }}</span>
             </button>
             <button type="button" class="btn-ghost" @click="handleDownloadAuditReport">
               <FileJson class="size-4" />
-              <span>{{ tr('โหลดรายงาน Audit & Benchmark (.json)', 'Audit & Benchmark Report (.json)') }}</span>
+              <span>{{ tr('รายงานตรวจสอบตารางเรียน (.json)', 'Verification Report (.json)') }}</span>
             </button>
           </div>
         </div>

@@ -301,7 +301,7 @@ defineExpose({ open, close })
         <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
           <div class="flex items-center gap-2 text-xs font-bold text-slate-700">
             <BookOpen class="size-4 text-primary-700" />
-            <span>{{ tr('ข้อมูลแถวใน output.csv (ตรวจรหัสจริงตาม H8)', 'Exact output.csv Row(s) (H8 Verification)') }}</span>
+            <span>{{ tr('ข้อมูลแถวสำหรับส่งออก (output.csv)', 'Export Row Preview (output.csv)') }}</span>
           </div>
           <div class="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-700">
             <div class="text-slate-400">group_id,timeslot_id,subject_id,teacher_id,room_id</div>

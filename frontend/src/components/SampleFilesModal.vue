@@ -68,10 +68,10 @@ defineExpose({ open, close })
       <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
         <div>
           <p class="text-xs font-bold uppercase tracking-wider text-primary-700">
-            {{ tr('แม่แบบและชุดตัวอย่าง AI60-FINAL (7 ไฟล์)', 'AI60-FINAL CSV TEMPLATES & SAMPLES (7 FILES)') }}
+            {{ tr('แม่แบบและชุดข้อมูลตัวอย่าง (7 ไฟล์)', 'CSV TEMPLATES & SAMPLES (7 FILES)') }}
           </p>
           <h2 class="mt-0.5 text-xl font-bold">
-            {{ tr('ตัวอย่างโครงสร้าง 7 ตาราง + ชุดเล็ก/กลาง/ใหญ่', 'All 7 Schemas + Small / Medium / Large Datasets') }}
+            {{ tr('ตัวอย่างโครงสร้างไฟล์ 7 ตาราง + ชุดเล็ก / กลาง / ใหญ่', 'All 7 CSV Formats + Small / Medium / Large Datasets') }}
           </h2>
         </div>
         <button
@@ -219,7 +219,7 @@ defineExpose({ open, close })
             class="btn-ghost min-h-10 rounded-xl px-4 text-xs"
             @click="loadIntoWorkspace(sampleSize, true)"
           >
-            <span>{{ tr('โหลดชุดทดสอบ Clean (มีช่องว่าง/แถวซ้ำ)', 'Load Dirty Formatting Test') }}</span>
+            <span>{{ tr('โหลดชุดทดสอบล้างข้อมูล', 'Load Cleaning Demo') }}</span>
           </button>
           <button
             type="button"

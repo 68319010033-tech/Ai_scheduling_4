@@ -29,13 +29,13 @@ const summary = computed(() => ws.validationReport.summary)
 const nextStep = computed(() => {
   if (!ws.isAllDatasetsLoaded) {
     return {
-      chip: tr('ขั้นตอนที่ 1 • นำเข้า 7 ไฟล์ CSV (DATA_A / DATA_B)', 'Step 1 • Upload All 7 CSV Files'),
-      title: tr('นำเข้าชุดข้อมูล 7 ไฟล์ตามเกณฑ์ AI60-FINAL', 'Import all 7 AI60-FINAL CSV datasets'),
+      chip: tr('ขั้นตอนที่ 1 • นำเข้าไฟล์ข้อมูล 7 ตาราง', 'Step 1 • Upload All 7 CSV Files'),
+      title: tr('เริ่มต้นด้วยการนำเข้าชุดข้อมูล 7 ไฟล์ CSV', 'Start by importing your 7 CSV datasets'),
       desc: tr(
         'รองรับ teacher, room, student_group, teach, timeslot, register และ subject พร้อมพรีวิวก่อนบันทึก หรือโหลดชุดตัวอย่าง เล็ก–กลาง–ใหญ่',
         'Supports teacher, room, student_group, teach, timeslot, register, and subject with pre-save preview or Small/Medium/Large samples.',
       ),
-      primaryLabel: tr('ไปหน้านำเข้า 7 ไฟล์', 'Go to Upload'),
+      primaryLabel: tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload'),
       primaryTo: '/upload',
       secondaryAction: 'load-sample',
       secondaryLabel: tr('โหลดชุดตัวอย่างขนาดกลาง', 'Load Medium Sample'),
@@ -43,16 +43,16 @@ const nextStep = computed(() => {
   }
   if (ws.validationReport.totalCount > 0) {
     return {
-      chip: tr('ขั้นตอนที่ 2 • ตรวจคุณภาพข้อมูล (กติกา 4.1–4.4)', 'Step 2 • Data Quality & Cleansing'),
+      chip: tr('ขั้นตอนที่ 2 • ตรวจสอบและทำความสะอาดข้อมูล', 'Step 2 • Data Quality & Cleaning'),
       title: tr(
         `พบจุดต้องตรวจสอบ ${ws.validationReport.totalCount} รายการ`,
         `Found ${ws.validationReport.totalCount} data quality items`,
       ),
       desc: tr(
-        `ตัดช่องว่าง/ลบแถวซ้ำอัตโนมัติได้ ${ws.validationReport.autoCount} รายการ (บันทึก Log ตามกติกา 4.2) • ตรวจเอง ${ws.validationReport.manualCount} รายการ`,
-        `${ws.validationReport.autoCount} Rule-4.2 auto-trimmable/duplicate fixes + ${ws.validationReport.manualCount} manual review items.`,
+        `แก้ไขอัตโนมัติได้ ${ws.validationReport.autoCount} รายการ (ช่องว่างส่วนเกิน/แถวซ้ำ) • ตรวจสอบด้วยตนเอง ${ws.validationReport.manualCount} รายการ`,
+        `${ws.validationReport.autoCount} auto-fixable formatting items + ${ws.validationReport.manualCount} manual review items.`,
       ),
-      primaryLabel: tr('ไปหน้าตรวจสอบและทำความสะอาด', 'Open Validate & Cleanse'),
+      primaryLabel: tr('ไปหน้าตรวจสอบและทำความสะอาด', 'Open Validate & Clean'),
       primaryTo: '/validate',
       secondaryTo: '/upload',
       secondaryLabel: tr('กลับไปหน้าอัปโหลด', 'Back to Upload'),
@@ -60,16 +60,16 @@ const nextStep = computed(() => {
   }
   if (!ws.hasSchedule) {
     return {
-      chip: tr('ขั้นตอนที่ 3 • ตั้งค่า H1–H10 & จับสลาก A–E', 'Step 3 • H1–H10 & Drawn Rules A–E'),
+      chip: tr('ขั้นตอนที่ 3 • ตั้งค่าเงื่อนไขและจัดตารางเรียน', 'Step 3 • Configure Rules & Generate'),
       title: tr(
         `ข้อมูลครบ ${summary.value.totalRequiredPeriods} คาบ — พร้อมจัดตารางด้วย AI`,
-        `${summary.value.totalRequiredPeriods} required periods ready — Run AI Solver`,
+        `${summary.value.totalRequiredPeriods} required periods ready — Run AI Scheduler`,
       ),
       desc: tr(
-        `เงื่อนไขพิเศษที่เลือกอยู่: [${ws.specialRules.join(' + ') || 'ยังไม่เลือก'}] • เปรียบเทียบ Baseline Greedy vs AI CSP+MRV+Repair พร้อม Seed ทำซ้ำได้`,
-        `Selected Special Rules: [${ws.specialRules.join(' + ') || 'none'}] • Includes Baseline vs AI Benchmark & reproducible Seed.`,
+        `เงื่อนไขเสริมที่เปิดอยู่: [${ws.specialRules.join(' + ') || 'ยังไม่เลือก'}] • พร้อมระบบตรวจสอบความถูกต้องและกำหนดค่า Seed เพื่อความคงที่ของผลลัพธ์`,
+        `Active optional rules: [${ws.specialRules.join(' + ') || 'none'}] • Automatic conflict verification & reproducible Seed.`,
       ),
-      primaryLabel: tr('ไปหน้าตั้งค่าและประมวลผล AI', 'Configure & Run AI Solver'),
+      primaryLabel: tr('ไปหน้าตั้งค่าและจัดตารางเรียน', 'Configure & Run AI'),
       primaryTo: '/generate',
       secondaryTo: '/validate',
       secondaryLabel: tr('ดูสรุปข้อมูลหลังทำความสะอาด', 'Review Clean Summary'),
@@ -77,20 +77,20 @@ const nextStep = computed(() => {
   }
   return {
     chip: ws.liveAudit?.passed
-      ? tr('ผ่านครบ H1–H10 & เงื่อนไขพิเศษ', 'Passed H1–H10 & Active Special Rules')
+      ? tr('ตรวจสอบผ่านครบทุกเงื่อนไข', 'All Rules Verified')
       : tr('มีข้อสังเกตจากการตรวจสอบ', 'Audit Attention Needed'),
     title: tr(
       `จัดครบ ${ws.scheduleResult.entries.length}/${ws.liveAudit?.totalRequired || 0} คาบ • อัตราใช้ห้อง ${ws.liveAudit?.kpi.roomUtilizationPct || 0}%`,
       `Scheduled ${ws.scheduleResult.entries.length}/${ws.liveAudit?.totalRequired || 0} periods • Room Util ${ws.liveAudit?.kpi.roomUtilizationPct || 0}%`,
     ),
     desc: tr(
-      `Seed #${ws.scheduleResult.seed} • เงื่อนไขพิเศษ [${(ws.scheduleResult.specialRules || []).join('+') || '-'}] • พร้อมส่งออก output.csv (5 คอลัมน์), Excel, Word และ PDF`,
-      `Seed #${ws.scheduleResult.seed} • Special Rules [${(ws.scheduleResult.specialRules || []).join('+') || '-'}] • Ready to export 5-column output.csv, Excel, Word & PDF.`,
+      `Seed #${ws.scheduleResult.seed} • เงื่อนไขเสริม [${(ws.scheduleResult.specialRules || []).join('+') || '-'}] • พร้อมส่งออกเป็น CSV, Excel, Word และ PDF`,
+      `Seed #${ws.scheduleResult.seed} • Optional Rules [${(ws.scheduleResult.specialRules || []).join('+') || '-'}] • Ready to export CSV, Excel, Word & PDF.`,
     ),
-    primaryLabel: tr('เปิดดูตารางและ KPI', 'Open Timetable & KPIs'),
+    primaryLabel: tr('เปิดดูตารางและสถิติ', 'Open Timetable & KPIs'),
     primaryTo: '/timetable',
     secondaryTo: '/export',
-    secondaryLabel: tr('ส่งออก output.csv / Excel / PDF', 'Export output.csv / Excel / PDF'),
+    secondaryLabel: tr('ส่งออก CSV / Excel / PDF', 'Export CSV / Excel / PDF'),
   }
 })
 
@@ -105,39 +105,39 @@ const workflowSteps = computed(() => {
       to: '/upload',
       icon: UploadCloud,
       title: tr('นำเข้า 7 ไฟล์ CSV + พรีวิวก่อนบันทึก', 'Upload 7 CSVs + Pre-Save Preview'),
-      desc: tr('ตรวจหัวตารางอัตโนมัติ พร้อมชุดตัวอย่างเล็ก–กลาง–ใหญ่', 'Auto-detect headers + Small/Medium/Large sample generator'),
+      desc: tr('ตรวจหัวตารางอัตโนมัติ พร้อมชุดตัวอย่างเล็ก–กลาง–ใหญ่', 'Auto-detect headers + Small/Medium/Large sample datasets'),
       status: s1Done ? 'done' : 'current',
     },
     {
       num: 2,
       to: '/validate',
       icon: ShieldCheck,
-      title: tr('ตรวจคุณภาพและทำความสะอาด (กติกา 4.2)', 'Validate & Safe Cleansing (Rule 4.2)'),
-      desc: tr('ตัดช่องว่างและลบแถวซ้ำพร้อมบันทึก CLEANSING_LOG.csv', 'Trim spaces & remove exact duplicates with full audit log'),
+      title: tr('ตรวจสอบและทำความสะอาดข้อมูล', 'Validate & Clean Data'),
+      desc: tr('ตัดช่องว่างส่วนเกินและลบแถวซ้ำพร้อมบันทึกประวัติการแก้ไข', 'Trim extra spaces & remove duplicate rows with full edit log'),
       status: !s1Done ? 'pending' : s2Done ? 'done' : 'current',
     },
     {
       num: 3,
       to: '/generate',
       icon: SlidersHorizontal,
-      title: tr('AI Solver (H1–H10 + จับสลาก A–E)', 'AI Solver (H1–H10 + Drawn A–E)'),
-      desc: tr('เทียบ Baseline vs AI + Agent Trace + Audit แยกตามข้อ', 'Baseline vs AI benchmark + Agent trace + H1–H10/A–E audit'),
+      title: tr('ตั้งค่าเงื่อนไขและจัดตารางด้วย AI', 'Configure Rules & Run AI Scheduler'),
+      desc: tr('เลือกเงื่อนไขเพิ่มเติม กำหนดข้อจำกัดเฉพาะ และตรวจสอบผลลัพธ์ทุกข้อ', 'Toggle optional policies, custom constraints, and full rule audit'),
       status: !s2Done ? 'pending' : s3Done ? 'done' : 'current',
     },
     {
       num: 4,
       to: '/timetable',
       icon: CalendarRange,
-      title: tr('ตาราง 10 คาบ + KPI ใช้ห้อง/ภาระสอนครู', '10-Period Viewer + Room/Teacher KPIs'),
-      desc: tr('มุมมองกลุ่ม/ครู/ห้อง โหมดสี/ขาวดำ ย้ายคาบสด และโหลด PNG', 'Group/Teacher/Room views, Color/B&W, live move & PNG'),
+      title: tr('ตารางเรียน 10 คาบ + สถิติใช้ห้อง/ภาระสอนครู', '10-Period Viewer + Room/Teacher KPIs'),
+      desc: tr('มุมมองกลุ่ม/ครู/ห้อง โหมดสี/ขาวดำ ย้ายคาบสด และบันทึกภาพ PNG', 'Group/Teacher/Room views, Color/B&W, live move & PNG'),
       status: s3Done ? 'available' : 'pending',
     },
     {
       num: 5,
       to: '/export',
       icon: FileDown,
-      title: tr('ส่งออก output.csv (5 คอลัมน์) + Excel/Word/PDF', 'Export output.csv (5 cols) + Excel/Word/PDF'),
-      desc: tr('ไฟล์ส่งตรวจคะแนนเป๊ะตามเกณฑ์พร้อม Cleaned ZIP', 'Exact 5-column grading CSV plus formal docs & evidence bundle'),
+      title: tr('ส่งออกตารางเรียน (CSV / Excel / Word / PDF)', 'Export Timetable (CSV / Excel / Word / PDF)'),
+      desc: tr('ดาวน์โหลดไฟล์ข้อมูลมาตรฐานพร้อมเอกสารทางการสำหรับพิมพ์ใช้งาน', 'Download standard CSV plus formatted documents ready to print'),
       status: s3Done ? 'available' : 'pending',
     },
   ]
@@ -164,7 +164,7 @@ function statusBadgeLabel(status) {
   <div class="workspace">
     <!-- Page Header -->
     <div class="mb-5">
-      <p class="section-label">WORKSPACE / AI60-FINAL · SMART CAMPUS RESOURCE CLASH</p>
+      <p class="section-label">{{ tr('พื้นที่ทำงาน · ระบบจัดตารางสอนอัตโนมัติ', 'WORKSPACE · SMART TIMETABLE SCHEDULER') }}</p>
       <h1 class="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">
         {{ tr('ภาพรวมระบบจัดตารางสอนอัตโนมัติ', 'AI Class Timetable Dashboard') }}
       </h1>
@@ -222,13 +222,13 @@ function statusBadgeLabel(status) {
         </div>
         <div>
           <p class="font-bold text-slate-800">
-            {{ tr('คู่มือการแข่งขัน AI60-FINAL และชุดตัวอย่าง เล็ก / กลาง / ใหญ่', 'AI60-FINAL Guide & Small / Medium / Large Sample Datasets') }}
+            {{ tr('คู่มือการใช้งานและชุดข้อมูลตัวอย่าง (เล็ก / กลาง / ใหญ่)', 'User Guide & Sample Datasets (Small / Medium / Large)') }}
           </p>
           <p class="text-xs text-slate-600">
             {{
               tr(
-                'ดูรายละเอียด 7 ไฟล์นำเข้า, กฎ H1–H10, เงื่อนไขจับสลาก A–E และดาวน์โหลดแม่แบบ output_template.csv',
-                'Inspect all 7 CSV schemas, H1–H10 rules, drawn A–E constraints, and output_template.csv.',
+                'ดูรายละเอียดโครงสร้างไฟล์ทั้ง 7 ตาราง เงื่อนไขการจัดตาราง และดาวน์โหลดไฟล์ตัวอย่าง',
+                'Inspect all 7 CSV schemas, scheduling rules, and download sample templates.',
               )
             }}
           </p>
@@ -305,7 +305,7 @@ function statusBadgeLabel(status) {
           <div>
             <p class="section-label">{{ tr('ความพร้อมข้อมูล 7 ไฟล์', '7-FILE DATA READINESS') }}</p>
             <h2 class="mt-0.5 text-lg font-bold">
-              {{ tr('สถานะชุดข้อมูลตามเกณฑ์ AI60-FINAL', 'Status of All 7 AI60-FINAL CSVs') }}
+              {{ tr('สถานะไฟล์ข้อมูลทั้ง 7 ตาราง', 'Status of All 7 Data Files') }}
             </h2>
           </div>
           <span class="status-chip bg-emerald-50 text-emerald-800">{{ readinessPercent }}%</span>
@@ -367,7 +367,7 @@ function statusBadgeLabel(status) {
       <div class="card">
         <p class="section-label">{{ tr('ขั้นตอนครบวงจร', 'WORKFLOW PIPELINE') }}</p>
         <h2 class="mt-0.5 text-lg font-bold">
-          {{ tr('5 ขั้นตอนจาก DATA_A/B สู่ output.csv', '5 Steps from 7 CSVs to output.csv') }}
+          {{ tr('5 ขั้นตอนสู่ตารางเรียนที่สมบูรณ์', '5 Steps to a Complete Timetable') }}
         </h2>
 
         <ol class="mt-4 space-y-2.5">

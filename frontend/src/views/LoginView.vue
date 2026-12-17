@@ -113,11 +113,11 @@ async function handleSubmit() {
     } else if (code === 'INVALID_RESET_TOKEN') {
       formError.value = tr('ลิงก์หรือ Token รีเซ็ตรหัสผ่านไม่ถูกต้องหรือหมดอายุ', 'Reset token is invalid or expired.')
     } else if (code === 'NETWORK_ERROR') {
-      formError.value = tr('ไม่สามารถติดต่อ Backend ได้ สามารถใช้ปุ่มเข้าใช้งานด่วนแบบ Offline ได้', 'Cannot reach Backend. You can use Quick Demo Offline mode.')
+      formError.value = tr('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ในขณะนี้ สามารถกดปุ่มทดลองใช้งานด่วนด้านล่างได้', 'Unable to connect to the server right now. You can use Try Demo below.')
     } else {
       formError.value = tr(
-        'อีเมลหรือรหัสผ่านไม่ถูกต้อง (หรือกดปุ่มเข้าใช้งานด่วนด้วยบัญชี Demo)',
-        'Invalid email or password (or click Quick Demo Sign-In below).',
+        'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
+        'Invalid email or password.',
       )
     }
   } finally {
@@ -249,7 +249,9 @@ onMounted(async () => {
             <CalendarDays class="size-6" />
           </div>
           <div>
-            <p class="text-xs font-bold uppercase tracking-wider text-primary-700">AI60-FINAL</p>
+            <p class="text-xs font-bold uppercase tracking-wider text-primary-700">
+              {{ tr('ระบบบริหารจัดการตารางสอน', 'SMART TIMETABLE') }}
+            </p>
             <h1 class="text-xl font-bold sm:text-2xl">
               {{ tr('ระบบจัดตารางสอนอัตโนมัติ', 'AI Timetable Scheduler') }}
             </h1>
@@ -437,8 +439,8 @@ onMounted(async () => {
           <span>
             {{
               auth.backendOnline
-                ? tr('เข้าใช้งานด่วนด้วยบัญชี Demo (เชื่อมต่อ Backend Cookie)', 'Quick Demo Sign-In (Live Backend Cookie)')
-                : tr('เข้าใช้งานด่วนด้วยโหมดสำรอง Offline', 'Quick Demo Sign-In (Offline Fallback)')
+                ? tr('ทดลองใช้งานด่วน (บัญชีตัวอย่าง)', 'Try Demo Account')
+                : tr('ทดลองใช้งานด่วน (โหมดออฟไลน์)', 'Try Demo (Offline Mode)')
             }}
           </span>
         </button>

@@ -76,11 +76,11 @@ async function handleAutoFixAll() {
   if (count === 0) return
   const confirmed = await modalRef.value?.ask(
     tr(
-      `ระบบจะแก้ไขตามกติกาข้อ 4.2 เท่านั้น (${count} รายการ): ตัดช่องว่างหน้า/หลังก่อน แล้วลบแถวซ้ำทุกช่อง/แถวว่างจากล่างขึ้นบน โดยห้ามเดาหรือปรับข้อเท็จจริง พร้อมบันทึก CLEANSING_LOG.csv และกด Undo ย้อนกลับได้`,
-      `Apply Rule-4.2-compliant auto-fixes (${count} items): trim leading/trailing spaces first, then remove exact duplicates/blank rows bottom-up. Never alters facts. Recorded in CLEANSING_LOG.csv with full Undo.`,
+      `ระบบจะทำความสะอาดข้อมูลอัตโนมัติ ${count} รายการ โดยตัดช่องว่างส่วนเกินหน้า/หลังและลบแถวที่ซ้ำกันทุกช่อง (ไม่แก้ไขเนื้อหาข้อมูลจริง) พร้อมบันทึกประวัติและสามารถกดย้อนกลับได้`,
+      `Apply safe automatic cleaning (${count} items): trim leading/trailing spaces first, then remove exact duplicates/blank rows bottom-up without altering factual data. Recorded with full Undo.`,
     ),
-    tr('ให้ระบบทำความสะอาดตามกติกา 4.2', 'Run Rule-4.2 Auto-Fix All'),
-    { title: tr('ยืนยันการทำความสะอาดข้อมูลอย่างปลอดภัย', 'Confirm Safe Data Cleansing') },
+    tr('ทำความสะอาดข้อมูลทั้งหมด', 'Clean All Automatically'),
+    { title: tr('ยืนยันการทำความสะอาดข้อมูลอัตโนมัติ', 'Confirm Automatic Data Cleaning') },
   )
   if (!confirmed) return
   const fixed = ws.runAutoFixAll()
@@ -115,13 +115,13 @@ async function handleSyncCleanedToBackend() {
   try {
     const saved = await ws.syncDatasetToBackend({ autoCleanse: true })
     bannerMessage.value = tr(
-      `บันทึกชุดข้อมูลสะอาดขึ้น Backend เรียบร้อย (${saved.id} • v${saved.version})`,
-      `Synced clean dataset to Backend (${saved.id} • v${saved.version}).`,
+      `บันทึกชุดข้อมูลที่ทำความสะอาดแล้วเรียบร้อย (เวอร์ชัน ${saved.version})`,
+      `Saved clean dataset successfully (v${saved.version}).`,
     )
   } catch (err) {
     await modalRef.value?.notify(
-      err?.message || tr('ไม่สามารถซิงก์ชุดข้อมูลขึ้น Backend ได้', 'Could not sync dataset to Backend.'),
-      { title: tr('ซิงก์ไม่สำเร็จ', 'Sync Failed'), tone: 'error' },
+      err?.message || tr('ไม่สามารถบันทึกชุดข้อมูลได้ในขณะนี้', 'Could not save dataset right now.'),
+      { title: tr('บันทึกไม่สำเร็จ', 'Save Failed'), tone: 'error' },
     )
   } finally {
     syncingToBackend.value = false
@@ -144,11 +144,11 @@ async function handleDownloadBackendLog() {
 <template>
   <div class="workspace">
     <WorkflowHeader
-      :title="tr('ตรวจสอบคุณภาพและทำความสะอาดข้อมูล (กติกา 4.1–4.4)', 'Data Quality Audit & Safe Cleansing (Rules 4.1–4.4)')"
+      :title="tr('ตรวจสอบคุณภาพและทำความสะอาดข้อมูล', 'Data Quality Check & Cleaning')"
       :description="
         tr(
-          'ตรวจความครบถ้วน คีย์ซ้ำ FK ข้ามไฟล์ และขอบเขตค่า อนุญาตให้ Auto-Fix เฉพาะตัดช่องว่างและลบแถวซ้ำทุกช่องตามกติกา 4.2 พร้อมบันทึก CLEANSING_LOG.csv',
-          'Validates all 7 tables, cross-file FKs, and feasibility. Auto-Fix strictly trims whitespace and deletes exact duplicates per Rule 4.2 with full CLEANSING_LOG.',
+          'ตรวจสอบความครบถ้วน ข้อมูลซ้ำ และความเชื่อมโยงข้ามไฟล์ ระบบจะช่วยแก้ไขอัตโนมัติเฉพาะช่องว่างส่วนเกินและแถวซ้ำ พร้อมบันทึกประวัติการแก้ไขทุกครั้ง',
+          'Validates all 7 tables, cross-file references, and feasibility. Safely auto-fixes whitespace and exact duplicates with a full edit log.',
         )
       "
     >
@@ -159,7 +159,7 @@ async function handleDownloadBackendLog() {
 
       <button type="button" class="btn-ghost" :disabled="ws.loadedDatasetCount === 0" @click="handleDownloadZip">
         <Archive class="size-4" />
-        <span>{{ tr('โหลด Cleaned ZIP + Log', 'Cleaned ZIP + Log') }}</span>
+        <span>{{ tr('โหลดไฟล์ที่ล้างแล้ว (.zip)', 'Cleaned ZIP + Log') }}</span>
       </button>
 
       <button
@@ -169,7 +169,7 @@ async function handleDownloadBackendLog() {
         @click="handleDownloadBackendLog"
       >
         <Download class="size-4" />
-        <span>{{ tr('Backend Cleansing Log', 'Backend Cleansing Log') }}</span>
+        <span>{{ tr('ประวัติการแก้ไข (.csv)', 'Cleaning Log (.csv)') }}</span>
       </button>
 
       <button
@@ -181,7 +181,7 @@ async function handleDownloadBackendLog() {
       >
         <Loader2 v-if="syncingToBackend" class="size-4 animate-spin" />
         <Cloud v-else class="size-4 text-primary-700" />
-        <span>{{ tr('ซิงก์ขึ้น Backend', 'Sync to Backend') }}</span>
+        <span>{{ tr('บันทึกข้อมูล', 'Save Dataset') }}</span>
       </button>
 
       <button
@@ -206,11 +206,11 @@ async function handleDownloadBackendLog() {
     <div v-if="ws.loadedDatasetCount === 0" class="empty-state">
       <p class="text-base font-bold text-slate-800">{{ tr('ยังไม่มีข้อมูลสำหรับตรวจสอบ', 'No datasets loaded yet') }}</p>
       <p class="mt-1 text-sm text-slate-600">
-        {{ tr('นำเข้า 7 ไฟล์ CSV (เช่น DATA_A) หรือโหลดชุดทดสอบ Clean เพื่อทดลองระบบ', 'Upload all 7 CSV files (e.g. DATA_A) or load a dirty test sample.') }}
+        {{ tr('นำเข้าไฟล์ CSV ทั้ง 7 ตาราง หรือโหลดชุดตัวอย่างเพื่อทดลองตรวจสอบและล้างข้อมูล', 'Upload all 7 CSV files or load a sample dataset to try data validation.') }}
       </p>
       <div class="mt-4 flex flex-wrap justify-center gap-2">
         <button type="button" class="btn-ghost" @click="router.push('/upload')">
-          {{ tr('ไปหน้านำเข้า 7 ไฟล์', 'Go to Upload') }}
+          {{ tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') }}
         </button>
         <button
           type="button"
@@ -218,7 +218,7 @@ async function handleDownloadBackendLog() {
           @click="ws.loadSampleData('small', { withFormattingDefects: true })"
         >
           <Sparkles class="size-4" />
-          <span>{{ tr('โหลดชุดทดสอบ Clean (มีช่องว่าง/แถวซ้ำ)', 'Load Dirty Test Sample') }}</span>
+          <span>{{ tr('โหลดชุดทดสอบล้างข้อมูล', 'Load Cleaning Demo') }}</span>
         </button>
       </div>
     </div>
@@ -242,12 +242,12 @@ async function handleDownloadBackendLog() {
             {{ ws.validationReport.totalCount }}
           </p>
           <p class="mt-1 text-xs text-slate-500">
-            {{ tr(`กติกา 4.2: ${ws.validationReport.autoCount} • รายงาน: ${ws.validationReport.manualCount}`, `Rule 4.2: ${ws.validationReport.autoCount} • Report: ${ws.validationReport.manualCount}`) }}
+            {{ tr(`แก้ไขอัตโนมัติได้: ${ws.validationReport.autoCount} • ตรวจเอง: ${ws.validationReport.manualCount}`, `Auto-fix: ${ws.validationReport.autoCount} • Manual: ${ws.validationReport.manualCount}`) }}
           </p>
         </div>
 
         <div class="metric">
-          <p class="text-xs font-semibold text-slate-500">{{ tr('คาบเรียนที่จำเป็นรวม (ข้อ 4.4)', 'Required Periods (4.4)') }}</p>
+          <p class="text-xs font-semibold text-slate-500">{{ tr('คาบเรียนที่ต้องจัดรวม', 'Total Required Periods') }}</p>
           <p class="metric-value text-primary-700">{{ summary.totalRequiredPeriods }}</p>
           <p class="mt-1 text-xs text-slate-500">
             {{ tr(`ทฤษฎี ${summary.totalTheoryPeriods} • ปฏิบัติ ${summary.totalPracticePeriods}`, `Theory ${summary.totalTheoryPeriods} • Practice ${summary.totalPracticePeriods}`) }}
@@ -275,7 +275,7 @@ async function handleDownloadBackendLog() {
       <section class="card mt-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p class="section-label">{{ tr('สรุปจำนวนข้อมูลหลังทำความสะอาด (ข้อ 4.4)', 'POST-CLEAN SUMMARY & REQUIRED PERIODS (4.4)') }}</p>
+            <p class="section-label">{{ tr('สรุปจำนวนข้อมูลหลังทำความสะอาด', 'POST-CLEAN DATA SUMMARY') }}</p>
             <h2 class="mt-0.5 text-base font-bold">
               {{
                 tr(
@@ -320,7 +320,7 @@ async function handleDownloadBackendLog() {
         <div class="card">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <p class="section-label">{{ tr('แก้ไขอัตโนมัติได้ตามกติกาข้อ 4.2', 'RULE-4.2 SAFE AUTO-FIXABLE') }}</p>
+              <p class="section-label">{{ tr('แก้ไขอัตโนมัติได้อย่างปลอดภัย', 'SAFE AUTO-FIXABLE') }}</p>
               <h2 class="mt-0.5 text-base font-bold">
                 {{ tr(`ตัดช่องว่าง & ลบแถวซ้ำทุกช่อง (${ws.validationReport.autoCount})`, `Whitespace & Exact Duplicates (${ws.validationReport.autoCount})`) }}
               </h2>
@@ -370,9 +370,9 @@ async function handleDownloadBackendLog() {
           </ul>
         </div>
 
-        <!-- Rule 4.3 Report / Manual Only -->
+        <!-- Manual Review Only -->
         <div class="card">
-          <p class="section-label text-amber-700">{{ tr('ห้ามเดาหรือปรับข้อเท็จจริง (กติกาข้อ 4.3)', 'MANUAL REVIEW / REPORT TO JUDGES (RULE 4.3)') }}</p>
+          <p class="section-label text-amber-700">{{ tr('ต้องตรวจสอบและแก้ไขด้วยตนเอง', 'MANUAL REVIEW REQUIRED') }}</p>
           <h2 class="mt-0.5 text-base font-bold">
             {{ tr(`ข้อมูลขัดแย้ง / คีย์ไม่ครบ (${ws.validationReport.manualCount})`, `Factual Conflicts / Missing Values (${ws.validationReport.manualCount})`) }}
           </h2>
@@ -423,7 +423,7 @@ async function handleDownloadBackendLog() {
               {{ tr('ข้อมูลทั้ง 7 ไฟล์สะอาดและผ่านการตรวจสอบครบ 100%', 'All 7 CSV datasets passed quality audit with 0 issues') }}
             </p>
             <p class="text-xs text-slate-600">
-              {{ tr(`พร้อมประมวลผลจัดตาราง ${summary.totalRequiredPeriods} คาบตามเงื่อนไข H1–H10 และเงื่อนไขพิเศษที่จับสลาก`, `Ready to schedule ${summary.totalRequiredPeriods} periods under H1–H10 and drawn A–E constraints.`) }}
+              {{ tr(`พร้อมประมวลผลจัดตาราง ${summary.totalRequiredPeriods} คาบตามเงื่อนไขที่กำหนด`, `Ready to schedule ${summary.totalRequiredPeriods} periods with your selected rules.`) }}
             </p>
           </div>
         </div>
@@ -592,7 +592,7 @@ async function handleDownloadBackendLog() {
         </div>
 
         <button type="button" class="btn" :disabled="!ws.isReadyToGenerate" @click="router.push('/generate')">
-          <span>{{ tr('ถัดไป: ตั้งค่า A–E และประมวลผล AI', 'Next: Special Rules A–E & AI Solver') }}</span>
+          <span>{{ tr('ถัดไป: ตั้งค่าเงื่อนไขและจัดตาราง', 'Next: Configure Rules & Generate') }}</span>
           <ArrowRight class="size-4" />
         </button>
       </div>

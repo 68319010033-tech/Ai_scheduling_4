@@ -168,8 +168,8 @@ async function handleClearTable(key) {
 async function handleClearAll() {
   const ok = await modalRef.value?.ask(
     tr(
-      'ต้องการล้างข้อมูลทั้ง 7 ไฟล์และผลตารางเรียนปัจจุบันทั้งหมดใช่หรือไม่? (ใช้เมื่อเริ่มนำเข้าชุดข้อมูลใหม่ของกรรมการ)',
-      'Clear all 7 datasets and active schedule? (Use before importing a new evaluation dataset)',
+      'ต้องการล้างข้อมูลทั้ง 7 ไฟล์และผลตารางเรียนปัจจุบันทั้งหมดใช่หรือไม่? (ใช้เมื่อต้องการเริ่มต้นนำเข้าชุดข้อมูลใหม่)',
+      'Clear all 7 datasets and active schedule? (Use before importing a new dataset)',
     ),
     tr('ล้างข้อมูลทั้งหมด', 'Clear All Data'),
     { title: tr('ยืนยันการล้างข้อมูลทั้งหมด', 'Confirm Reset Workspace'), tone: 'danger' },
@@ -188,8 +188,8 @@ function handleLoadSample({ size, withFormattingDefects = false }) {
     {
       ok: true,
       message: withFormattingDefects
-        ? tr(`โหลดชุดทดสอบ Clean (${size}) ครบ 7 ไฟล์แล้ว`, `Loaded ${size} dirty-formatting test dataset (7 files).`)
-        : tr(`โหลดชุดตัวอย่างขนาด ${size} ครบ 7 ไฟล์แล้ว`, `Loaded ${size} clean sample dataset (7 files).`),
+        ? tr(`โหลดชุดตัวอย่างทดสอบล้างข้อมูล (${size}) ครบ 7 ไฟล์แล้ว`, `Loaded ${size} cleaning demo dataset (7 files).`)
+        : tr(`โหลดชุดตัวอย่างขนาด ${size} ครบ 7 ไฟล์แล้ว`, `Loaded ${size} sample dataset (7 files).`),
     },
   ]
 }
@@ -203,15 +203,15 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
       {
         ok: true,
         message: tr(
-          `ดึงชุดข้อมูล "${bundle?.sample?.name || sampleId}" จาก Backend สำเร็จ (ครบทั้ง 7 ไฟล์)`,
-          `Loaded "${bundle?.sample?.name || sampleId}" from Backend (all 7 CSVs).`,
+          `โหลดชุดข้อมูลตัวอย่าง "${bundle?.sample?.name || sampleId}" สำเร็จ (ครบทั้ง 7 ไฟล์)`,
+          `Loaded sample "${bundle?.sample?.name || sampleId}" (all 7 CSVs).`,
         ),
       },
     ]
   } catch (err) {
     await modalRef.value?.notify(
-      err?.message || tr('ไม่สามารถดึงชุดข้อมูลจาก Backend ได้', 'Could not load sample from Backend.'),
-      { title: tr('โหลดจาก Backend ไม่สำเร็จ', 'Backend Sample Error'), tone: 'error' },
+      err?.message || tr('ไม่สามารถดึงชุดข้อมูลตัวอย่างได้ในขณะนี้', 'Could not load sample dataset right now.'),
+      { title: tr('โหลดข้อมูลตัวอย่างไม่สำเร็จ', 'Sample Load Error'), tone: 'error' },
     )
   } finally {
     loadingBackendSample.value = false
@@ -225,8 +225,8 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
       :title="tr('นำเข้าข้อมูล 7 ไฟล์ CSV (พร้อมพรีวิวก่อนบันทึก)', 'Upload 7 CSV Datasets (With Pre-Save Preview)')"
       :description="
         tr(
-          'ลากวางไฟล์ DATA_A หรือ DATA_B ทั้ง 7 ไฟล์พร้อมกัน ระบบจะตรวจหัวตาราง พรีวิวข้อมูลก่อนบันทึก และเก็บช่องว่างดิบไว้ตรวจบันทึกใน CLEANSING_LOG ตามกติกาข้อ 4.2',
-          'Drop all 7 DATA_A/DATA_B CSV files at once. Auto-detects schemas, previews rows before saving, and preserves raw whitespace for Rule-4.2 cleansing audit.',
+          'ลากวางไฟล์ข้อมูล CSV ทั้ง 7 ตารางพร้อมกัน ระบบจะตรวจหัวตารางและแสดงพรีวิวก่อนบันทึก พร้อมเก็บข้อมูลต้นฉบับไว้ตรวจสอบคุณภาพในขั้นถัดไป',
+          'Drop all 7 CSV files at once. Auto-detects columns, previews rows before saving, and keeps original data for quality checks.',
         )
       "
     >
@@ -243,7 +243,7 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
       >
         <Loader2 v-if="loadingBackendSample" class="size-4 animate-spin" />
         <Cloud v-else class="size-4 text-primary-700" />
-        <span>{{ tr('โหลด DATA_A (Backend)', 'Load DATA_A (Backend)') }}</span>
+        <span>{{ tr('ชุดตัวอย่างจริง', 'Realistic Sample') }}</span>
       </button>
       <button type="button" class="btn-ghost" @click="handleLoadSample({ size: 'small' })">
         {{ tr('ชุดเล็ก', 'Small') }}
@@ -275,8 +275,8 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
         <p class="mt-1 max-w-2xl text-xs text-slate-600">
           {{
             tr(
-              'รองรับ teacher.csv, room.csv, student_group.csv, teach.csv, timeslot.csv, register.csv และ subject.csv (เปลี่ยนชุดข้อมูลใหม่ได้ทันทีโดยไม่แก้โค้ด)',
-              'Supports teacher, room, student_group, teach, timeslot, register, and subject CSV files. Ready for fresh unseen datasets without code changes.',
+              'รองรับไฟล์ teacher.csv, room.csv, student_group.csv, teach.csv, timeslot.csv, register.csv และ subject.csv',
+              'Supports teacher, room, student_group, teach, timeslot, register, and subject CSV files.',
             )
           }}
         </p>
@@ -585,7 +585,7 @@ async function handleLoadBackendSample(sampleId = 'data_a') {
         <p class="text-xs text-slate-600">
           {{
             ws.isAllDatasetsLoaded
-              ? tr('ครบทั้ง 7 ไฟล์แล้ว พร้อมเข้าสู่ขั้นตรวจสอบคุณภาพและทำความสะอาดตามกติกา 4.2', 'All 7 CSV files loaded. Ready to validate & cleanse.')
+              ? tr('ครบทั้ง 7 ไฟล์แล้ว พร้อมเข้าสู่ขั้นตอนตรวจสอบและทำความสะอาดข้อมูล', 'All 7 CSV files loaded. Ready to validate & clean.')
               : tr('กรุณานำเข้าให้ครบทั้ง 7 ไฟล์ หรือเลือกชุดตัวอย่าง เล็ก–กลาง–ใหญ่', 'Please upload all 7 CSV files or load a Small/Medium/Large sample.')
           }}
         </p>
