@@ -4,7 +4,9 @@ import { useRouter } from 'vue-router'
 import {
   Archive,
   CheckCircle2,
+  Cloud,
   Download,
+  FileCode2,
   FileJson,
   FileSpreadsheet,
   FileText,
@@ -26,10 +28,21 @@ import { exportTimetablePdf } from '../lib/exportPdf'
 import { exportTimetableWord } from '../lib/exportWord'
 import { exportTimetableExcel } from '../lib/exportWorkbook'
 import { lang, tr } from '../lib/preferences'
+import {
+  downloadBackendCleansingLogCsv,
+  downloadBackendScheduleExport,
+  downloadBackendTemplateCsv,
+} from '../services/backendApi'
+import { useAuth } from '../stores/auth'
 import { useWorkspaceStore } from '../stores/workspace'
 
 const router = useRouter()
+const auth = useAuth()
 const ws = useWorkspaceStore()
+
+const hasBackendSchedule = computed(
+  () => auth.isBackendSession && Boolean(ws.scheduleResult?.backendScheduleId),
+)
 
 const scopeModal = ref(null)
 const modalRef = ref(null)
@@ -76,9 +89,56 @@ async function handleScopedExport({ format, mode, entities }) {
   }
 }
 
-function handleDownloadOutputCsv() {
+async function handleDownloadOutputCsv() {
   if (!ws.scheduleResult?.entries?.length) return
+  if (hasBackendSchedule.value) {
+    try {
+      await downloadBackendScheduleExport(ws.scheduleResult.backendScheduleId, 'csv')
+      return
+    } catch {
+      /* fallback cleanly to client-side 5-column output.csv */
+    }
+  }
   downloadCompetitionOutputCsv(ws.scheduleResult.entries, 'output.csv')
+}
+
+async function handleDownloadTemplate() {
+  if (auth.backendOnline) {
+    try {
+      await downloadBackendTemplateCsv('output_template')
+      return
+    } catch {
+      /* fallback to local template */
+    }
+  }
+  downloadOutputTemplateCsv()
+}
+
+async function handleBackendServerExport(format) {
+  if (!hasBackendSchedule.value) return
+  busyFormat.value = `backend-${format}`
+  try {
+    await downloadBackendScheduleExport(ws.scheduleResult.backendScheduleId, format)
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('ไม่สามารถดาวน์โหลดไฟล์จาก Backend ได้', 'Failed to download export from Backend.'),
+      { title: tr('ดาวน์โหลดไม่สำเร็จ', 'Download Failed'), tone: 'error' },
+    )
+  } finally {
+    busyFormat.value = ''
+  }
+}
+
+async function handleBackendCleansingLogCsv() {
+  if (!ws.backendDatasetId) return
+  try {
+    await downloadBackendCleansingLogCsv(ws.backendDatasetId)
+  } catch (err) {
+    await modalRef.value?.notify(err?.message || tr('ดาวน์โหลด Cleansing Log ไม่สำเร็จ', 'Download failed'), {
+      title: tr('เกิดข้อผิดพลาด', 'Error'),
+      tone: 'error',
+    })
+  }
 }
 
 async function handleDownloadCleanedZip() {
@@ -117,7 +177,7 @@ function handleDownloadAuditReport() {
         )
       "
     >
-      <button type="button" class="btn-ghost" @click="downloadOutputTemplateCsv">
+      <button type="button" class="btn-ghost" @click="handleDownloadTemplate">
         <Download class="size-4" />
         <span>{{ tr('โหลดแม่แบบ output_template.csv', 'output_template.csv') }}</span>
       </button>
@@ -267,6 +327,59 @@ function handleDownloadAuditReport() {
             <span>{{ tr('เลือกขอบเขตและดาวน์โหลด PDF', 'Configure & Download PDF') }}</span>
           </button>
         </article>
+      </section>
+
+      <!-- Backend Direct Server Exports (when schedule generated via Backend :4000) -->
+      <section v-if="hasBackendSchedule" class="card mt-5 border-emerald-200 bg-emerald-50/35">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <div class="icon-tile !bg-white"><Cloud class="size-5" /></div>
+            <div>
+              <p class="section-label">{{ tr('ส่งออกตรงจากเซิร์ฟเวอร์ BACKEND', 'DIRECT BACKEND SERVER EXPORTS') }}</p>
+              <h2 class="text-base font-bold">
+                {{ tr(`Schedule ID: ${ws.scheduleResult.backendScheduleId} (v${ws.scheduleResult.backendScheduleVersion || 1})`, `Schedule ID: ${ws.scheduleResult.backendScheduleId} (v${ws.scheduleResult.backendScheduleVersion || 1})`) }}
+              </h2>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+              :disabled="Boolean(busyFormat)"
+              @click="handleBackendServerExport('xlsx')"
+            >
+              <FileSpreadsheet class="size-3.5" />
+              <span>{{ tr('Backend Excel (5 ชีต)', 'Backend Excel (5 Sheets)') }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+              :disabled="Boolean(busyFormat)"
+              @click="handleBackendServerExport('html')"
+            >
+              <FileCode2 class="size-3.5" />
+              <span>{{ tr('A4 Printable HTML', 'A4 Printable HTML') }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+              :disabled="Boolean(busyFormat)"
+              @click="handleBackendServerExport('json')"
+            >
+              <FileJson class="size-3.5" />
+              <span>{{ tr('Backend JSON Report', 'Backend JSON Report') }}</span>
+            </button>
+            <button
+              v-if="ws.backendDatasetId"
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+              @click="handleBackendCleansingLogCsv"
+            >
+              <Download class="size-3.5" />
+              <span>{{ tr('Backend CLEANSING_LOG.csv', 'Backend CLEANSING_LOG.csv') }}</span>
+            </button>
+          </div>
+        </div>
       </section>
 
       <!-- Competition Evidence Exports (Section 10 Deliverables) -->

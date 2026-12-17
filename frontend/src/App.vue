@@ -11,10 +11,12 @@ import {
   LogOut,
   Menu,
   Moon,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
   Sun,
   UploadCloud,
+  WifiOff,
   X,
 } from 'lucide-vue-next'
 import PreferenceControls from './components/PreferenceControls.vue'
@@ -81,7 +83,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <RouterView v-if="route.name === 'login'" />
+  <RouterView v-if="route.name === 'login' || route.name === 'reset-password'" />
 
   <div v-else class="min-h-dvh">
     <!-- Desktop Collapsible Sidebar -->
@@ -115,6 +117,17 @@ onBeforeUnmount(() => {
       </nav>
 
       <div class="space-y-1 border-t border-white/10 px-3 py-3">
+        <div
+          class="sidebar-link pointer-events-none text-xs"
+          :class="auth.isBackendSession ? 'text-emerald-200' : 'text-amber-200'"
+        >
+          <Server v-if="auth.isBackendSession" class="size-4 shrink-0" />
+          <WifiOff v-else class="size-4 shrink-0" />
+          <span class="whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+            {{ auth.isBackendSession ? tr('Backend ออนไลน์', 'Backend Online') : tr('โหมด Offline สำรอง', 'Offline Fallback') }}
+          </span>
+        </div>
+
         <button
           type="button"
           class="sidebar-link w-full cursor-pointer text-left"

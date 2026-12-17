@@ -6,7 +6,10 @@ import {
   Archive,
   ArrowRight,
   CheckCircle2,
+  Cloud,
+  Download,
   History,
+  Loader2,
   Plus,
   Sparkles,
   Trash2,
@@ -17,10 +20,14 @@ import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { downloadCleanedDataZip } from '../lib/exportCleaned'
 import { tr } from '../lib/preferences'
 import { DATASET_ORDER, DATASET_SCHEMAS } from '../lib/schemas'
+import { downloadBackendCleansingLogCsv } from '../services/backendApi'
+import { useAuth } from '../stores/auth'
 import { useWorkspaceStore } from '../stores/workspace'
 
 const router = useRouter()
+const auth = useAuth()
 const ws = useWorkspaceStore()
+const syncingToBackend = ref(false)
 
 const activeTab = ref('teacher')
 const highlightedCell = ref(null)
@@ -101,6 +108,37 @@ async function handleDeleteRow(rowIndex) {
 async function handleDownloadZip() {
   await downloadCleanedDataZip(ws.datasets, ws.cleansingLog)
 }
+
+async function handleSyncCleanedToBackend() {
+  if (!auth.isBackendSession || !ws.isReadyToGenerate) return
+  syncingToBackend.value = true
+  try {
+    const saved = await ws.syncDatasetToBackend({ autoCleanse: true })
+    bannerMessage.value = tr(
+      `บันทึกชุดข้อมูลสะอาดขึ้น Backend เรียบร้อย (${saved.id} • v${saved.version})`,
+      `Synced clean dataset to Backend (${saved.id} • v${saved.version}).`,
+    )
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('ไม่สามารถซิงก์ชุดข้อมูลขึ้น Backend ได้', 'Could not sync dataset to Backend.'),
+      { title: tr('ซิงก์ไม่สำเร็จ', 'Sync Failed'), tone: 'error' },
+    )
+  } finally {
+    syncingToBackend.value = false
+  }
+}
+
+async function handleDownloadBackendLog() {
+  if (!ws.backendDatasetId) return
+  try {
+    await downloadBackendCleansingLogCsv(ws.backendDatasetId)
+  } catch (err) {
+    await modalRef.value?.notify(err?.message || tr('ดาวน์โหลด Cleansing Log ไม่สำเร็จ', 'Failed to download Cleansing Log'), {
+      title: tr('เกิดข้อผิดพลาด', 'Error'),
+      tone: 'error',
+    })
+  }
+}
 </script>
 
 <template>
@@ -122,6 +160,28 @@ async function handleDownloadZip() {
       <button type="button" class="btn-ghost" :disabled="ws.loadedDatasetCount === 0" @click="handleDownloadZip">
         <Archive class="size-4" />
         <span>{{ tr('โหลด Cleaned ZIP + Log', 'Cleaned ZIP + Log') }}</span>
+      </button>
+
+      <button
+        v-if="auth.isBackendSession && ws.backendDatasetId"
+        type="button"
+        class="btn-ghost"
+        @click="handleDownloadBackendLog"
+      >
+        <Download class="size-4" />
+        <span>{{ tr('Backend Cleansing Log', 'Backend Cleansing Log') }}</span>
+      </button>
+
+      <button
+        v-if="auth.isBackendSession && ws.isReadyToGenerate"
+        type="button"
+        class="btn-ghost"
+        :disabled="syncingToBackend"
+        @click="handleSyncCleanedToBackend"
+      >
+        <Loader2 v-if="syncingToBackend" class="size-4 animate-spin" />
+        <Cloud v-else class="size-4 text-primary-700" />
+        <span>{{ tr('ซิงก์ขึ้น Backend', 'Sync to Backend') }}</span>
       </button>
 
       <button

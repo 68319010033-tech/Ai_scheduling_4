@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { applyIssueFix, executeSafeAutoFixAll } from '../lib/autoCorrect.js'
+import { mapRowsToSchema, parseCsvText } from '../lib/csv.js'
 import {
   createSizedSampleDatasets,
   DATASET_ORDER,
@@ -8,6 +9,19 @@ import {
 } from '../lib/schemas.js'
 import { validateScheduleResult } from '../lib/scheduleValidator.js'
 import { validateDatasets } from '../lib/validate.js'
+import {
+  createDatasetOnBackend,
+  deleteDatasetOnBackend,
+  editScheduleOnBackend,
+  fetchBackendSampleBundle,
+  fetchScheduleFromBackend,
+  getDatasetOnBackend,
+  listDatasetsOnBackend,
+  serializeDatasetsToCsvMap,
+  undoScheduleOnBackend,
+  updateDatasetOnBackend,
+} from '../services/backendApi.js'
+import { useAuth } from './auth.js'
 
 const SCHEDULE_SESSION_KEY = 'ai60-active-result'
 const SAVED_SCHEDULES_KEY = 'ai60-saved-results'
@@ -61,6 +75,81 @@ function writeSavedSchedules(list) {
   }
 }
 
+/**
+ * Normalize Backend `GET /api/datasets/:id` `data` object (camelCase collections)
+ * back to our 7 canonical CSV table arrays.
+ */
+function mapBackendDataToTables(data) {
+  if (!data) return createEmptyDatasets()
+  const str = (v) => (v === undefined || v === null ? '' : String(v))
+  return {
+    teacher: (data.teachers || []).map((t) => ({
+      teacher_id: str(t.teacher_id),
+      teacher_name: str(t.teacher_name),
+      role: str(t.role),
+    })),
+    room: (data.rooms || []).map((r) => ({
+      room_id: str(r.room_id),
+      room_name: str(r.room_name),
+      room_type: str(r.room_type),
+      capacity: str(r.capacity),
+    })),
+    student_group: (data.studentGroups || []).map((g) => ({
+      group_id: str(g.group_id),
+      group_name: str(g.group_name),
+      student_count: str(g.student_count),
+      advisor: str(g.advisor),
+    })),
+    teach: (data.teaches || []).map((t) => ({
+      teacher_id: str(t.teacher_id),
+      subject_id: str(t.subject_id),
+    })),
+    timeslot: (data.timeslots || []).map((ts) => ({
+      timeslot_id: str(ts.timeslot_id),
+      day: str(ts.day),
+      period: str(ts.period),
+      start: str(ts.start),
+      end: str(ts.end),
+    })),
+    register: (data.registers || []).map((r) => ({
+      group_id: str(r.group_id),
+      subject_id: str(r.subject_id),
+    })),
+    subject: (data.subjects || []).map((s) => ({
+      subject_id: str(s.subject_id),
+      subject_name: str(s.subject_name),
+      theory: str(s.theory),
+      practice: str(s.practice),
+      credit: str(s.credit),
+    })),
+  }
+}
+
+export function mapBackendAssignmentsToEntries(assignments = []) {
+  return assignments.map((a, idx) => ({
+    id: `be-${a.index ?? idx}-${a.group_id}-${a.timeslot_id}`,
+    backendIndex: Number.isInteger(a.index) ? a.index : idx,
+    timeslot_id: String(a.timeslot_id ?? '').trim(),
+    day: String(a.day ?? '').trim(),
+    period: Number(a.period),
+    start: String(a.start ?? '').trim(),
+    end: String(a.end ?? '').trim(),
+    group_id: String(a.group_id ?? '').trim(),
+    group_name: String(a.group_name ?? a.group_id ?? '').trim(),
+    teacher_id: String(a.teacher_id ?? '').trim(),
+    teacher_name: String(a.teacher_name ?? a.teacher_id ?? '').trim(),
+    teacher_role: String(a.teacher_role ?? 'Teacher').trim(),
+    subject_id: String(a.subject_id ?? '').trim(),
+    subject_name: String(a.subject_name ?? a.subject_id ?? '').trim(),
+    room_id: String(a.room_id ?? '').trim(),
+    room_name: String(a.room_name ?? a.room_id ?? '').trim(),
+    room_type: String(a.room_type ?? '').trim(),
+    sessionType: Number(a.practice) > 0 ? 'Practice' : 'Theory',
+    isPinned: false,
+    manuallyMoved: false,
+  }))
+}
+
 export const useWorkspaceStore = defineStore('workspace', () => {
   const datasets = ref(createEmptyDatasets())
   const fileNames = ref({})
@@ -72,11 +161,20 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     termEn: 'Semester 1 / 2026',
   })
 
-  // Drawn Special Constraints (2 of 5: A, B, C, D, E) — default A & D; toggleable anytime
+  // Backend integration sync state
+  const backendDatasetId = ref(null)
+  const backendDatasetVersion = ref(null)
+  const backendDatasetName = ref('')
+  const backendDatasetDirty = ref(false)
+  const backendDatasetsList = ref([])
+
+  // Solve options
   const specialRules = ref(['A', 'D'])
   const customConstraints = ref([])
   const seedMode = ref('fixed') // 'fixed' | 'random'
-  const fixedSeed = ref(2569)
+  const fixedSeed = ref(42)
+  const solveStrategy = ref('agentic') // 'agentic' | 'cpsat' | 'greedy'
+  const timeLimitSec = ref(20)
 
   const undoStack = ref([])
   const cleansingLog = ref([])
@@ -107,7 +205,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   const hasSchedule = computed(() => Boolean(scheduleResult.value?.entries?.length))
 
-  // Always keep live audit in sync after interactive moves!
   const liveAudit = computed(() => {
     if (!scheduleResult.value?.entries) return null
     return validateScheduleResult({
@@ -120,6 +217,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const enabledCustomConstraintsCount = computed(
     () => customConstraints.value.filter((c) => c.enabled).length,
   )
+
+  const undoMoveCount = computed(() => {
+    if (scheduleResult.value?.backendScheduleId) {
+      return Number(scheduleResult.value.backendUndoAvailable || 0)
+    }
+    return scheduleUndoStack.value.length
+  })
+
+  function markDatasetDirty() {
+    backendDatasetDirty.value = true
+  }
 
   function clearStaleSchedule() {
     if (scheduleResult.value && !scheduleResult.value.isLoadedSnapshot) {
@@ -149,6 +257,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       ...fileNames.value,
       [key]: fileName || DATASET_SCHEMAS[key].fileName,
     }
+    markDatasetDirty()
     clearStaleSchedule()
   }
 
@@ -158,12 +267,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const nextNames = { ...fileNames.value }
     delete nextNames[key]
     fileNames.value = nextNames
+    markDatasetDirty()
     clearStaleSchedule()
   }
 
   function clearAllDatasets() {
     datasets.value = createEmptyDatasets()
     fileNames.value = {}
+    backendDatasetId.value = null
+    backendDatasetVersion.value = null
+    backendDatasetName.value = ''
+    backendDatasetDirty.value = false
     undoStack.value = []
     cleansingLog.value = []
     scheduleResult.value = null
@@ -171,9 +285,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     writeSessionSchedule(null)
   }
 
-  /**
-   * Load synthetic sample datasets in Small / Medium / Large size (or dirty formatting demo).
-   */
   function loadSampleData(size = 'small', { withFormattingDefects = false } = {}) {
     const sample = createSizedSampleDatasets(size, { withFormattingDefects })
     datasets.value = cloneDatasets(sample)
@@ -183,11 +294,143 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       names[key] = `${prefix}${DATASET_SCHEMAS[key].fileName}`
     }
     fileNames.value = names
+    backendDatasetId.value = null
+    backendDatasetVersion.value = null
+    backendDatasetName.value = `Sample ${size.toUpperCase()}`
+    backendDatasetDirty.value = true
     undoStack.value = []
     cleansingLog.value = []
     scheduleResult.value = null
     scheduleUndoStack.value = []
     writeSessionSchedule(null)
+  }
+
+  /**
+   * Fetch sample directly from Backend (`small | medium | large | data_a`),
+   * loading raw CSVs into workspace so ValidateView shows authentic cleansing defects (like DATA_A's 9 items).
+   */
+  async function loadSampleFromBackend(sampleId = 'data_a', { autoCleanse = false } = {}) {
+    const bundle = await fetchBackendSampleBundle(sampleId, { autoCleanse })
+    const files = bundle?.files || {}
+    const loaded = createEmptyDatasets()
+    const names = {}
+    for (const key of DATASET_ORDER) {
+      const csvText = files[key] || files[`${key}.csv`] || ''
+      const { rows } = parseCsvText(csvText)
+      loaded[key] = mapRowsToSchema(key, rows)
+      names[key] = `${sampleId}_${DATASET_SCHEMAS[key].fileName}`
+    }
+    datasets.value = loaded
+    fileNames.value = names
+    backendDatasetId.value = null
+    backendDatasetVersion.value = null
+    backendDatasetName.value = bundle?.sample?.name || sampleId.toUpperCase()
+    backendDatasetDirty.value = true
+    undoStack.value = []
+    cleansingLog.value = []
+    scheduleResult.value = null
+    scheduleUndoStack.value = []
+    writeSessionSchedule(null)
+    return bundle
+  }
+
+  /**
+   * Sync current cleaned 7-table workspace to Backend (`POST /api/datasets` or `PUT /api/datasets/:id`).
+   */
+  async function syncDatasetToBackend({ name = '', autoCleanse = true } = {}) {
+    const auth = useAuth()
+    if (!auth.isBackendSession) return null
+    const files = serializeDatasetsToCsvMap(datasets.value)
+    const dsName = name || backendDatasetName.value || `${meta.value.institutionTh} (${meta.value.termTh})`
+
+    if (backendDatasetId.value && backendDatasetVersion.value && !backendDatasetDirty.value) {
+      return { id: backendDatasetId.value, version: backendDatasetVersion.value }
+    }
+
+    if (backendDatasetId.value && backendDatasetVersion.value) {
+      try {
+        const res = await updateDatasetOnBackend(backendDatasetId.value, {
+          expectedVersion: backendDatasetVersion.value,
+          name: dsName,
+          files,
+          autoCleanse,
+        })
+        backendDatasetId.value = res.dataset.id
+        backendDatasetVersion.value = res.dataset.version
+        backendDatasetName.value = res.dataset.name
+        backendDatasetDirty.value = false
+        await refreshBackendDatasetsList()
+        return res.dataset
+      } catch (err) {
+        if (err?.code !== 'NOT_FOUND' && err?.code !== 'VERSION_CONFLICT') throw err
+        // Fall through to create a fresh dataset snapshot
+      }
+    }
+
+    const res = await createDatasetOnBackend({
+      name: dsName,
+      description: `${meta.value.institutionEn} — ${meta.value.termEn}`,
+      files,
+      autoCleanse,
+    })
+    backendDatasetId.value = res.dataset.id
+    backendDatasetVersion.value = res.dataset.version
+    backendDatasetName.value = res.dataset.name
+    backendDatasetDirty.value = false
+    await refreshBackendDatasetsList()
+    return res.dataset
+  }
+
+  async function refreshBackendDatasetsList() {
+    const auth = useAuth()
+    if (!auth.isBackendSession) {
+      backendDatasetsList.value = []
+      return []
+    }
+    try {
+      const res = await listDatasetsOnBackend()
+      backendDatasetsList.value = res?.datasets || []
+      return backendDatasetsList.value
+    } catch {
+      return []
+    }
+  }
+
+  async function loadBackendDatasetById(datasetId) {
+    const res = await getDatasetOnBackend(datasetId, { includeRows: true })
+    const rec = res?.dataset
+    if (!rec?.data) throw new Error('Dataset rows unavailable')
+    datasets.value = mapBackendDataToTables(rec.data)
+    const names = {}
+    for (const key of DATASET_ORDER) names[key] = DATASET_SCHEMAS[key].fileName
+    fileNames.value = names
+    backendDatasetId.value = rec.id
+    backendDatasetVersion.value = rec.version
+    backendDatasetName.value = rec.name
+    backendDatasetDirty.value = false
+    undoStack.value = []
+    cleansingLog.value = (rec.cleansingLog || []).map((c) => ({
+      timestamp: rec.createdAt || new Date().toISOString(),
+      source: 'backend-cleanse',
+      table: String(c.file || '').replace(/\.csv$/, ''),
+      row: c.row_number,
+      field: c.field,
+      before: c.original_value,
+      after: c.corrected_value,
+      reason: c.reason,
+    }))
+    clearStaleSchedule()
+    return rec
+  }
+
+  async function removeBackendDataset(datasetId) {
+    await deleteDatasetOnBackend(datasetId)
+    if (backendDatasetId.value === datasetId) {
+      backendDatasetId.value = null
+      backendDatasetVersion.value = null
+      backendDatasetDirty.value = true
+    }
+    await refreshBackendDatasetsList()
   }
 
   function toggleSpecialRule(code) {
@@ -218,6 +461,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       after,
       reason: 'MANUAL_EDIT',
     })
+    markDatasetDirty()
     clearStaleSchedule()
   }
 
@@ -231,6 +475,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       ...datasets.value,
       [tableKey]: [...(datasets.value[tableKey] || []), emptyRow],
     }
+    markDatasetDirty()
     clearStaleSchedule()
   }
 
@@ -251,6 +496,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       after: '(deleted)',
       reason: 'MANUAL_DELETE',
     })
+    markDatasetDirty()
     clearStaleSchedule()
   }
 
@@ -259,6 +505,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const { datasets: next, logEntry } = applyIssueFix(datasets.value, issue)
     datasets.value = next
     if (logEntry) cleansingLog.value.push(logEntry)
+    markDatasetDirty()
     clearStaleSchedule()
     return Boolean(logEntry)
   }
@@ -270,6 +517,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (fixedCount > 0) {
       datasets.value = next
       cleansingLog.value.push(...logs)
+      markDatasetDirty()
       clearStaleSchedule()
     } else {
       undoStack.value.pop()
@@ -282,6 +530,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (!snap) return false
     datasets.value = cloneDatasets(snap.datasets)
     cleansingLog.value = cleansingLog.value.slice(0, snap.logLength)
+    markDatasetDirty()
     clearStaleSchedule()
     return true
   }
@@ -307,6 +556,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     scheduleResult.value = result
     scheduleUndoStack.value = []
     writeSessionSchedule(result)
+  }
+
+  function attachBenchmarkResult(benchmarkData) {
+    if (!scheduleResult.value) return
+    scheduleResult.value = {
+      ...scheduleResult.value,
+      baselineBenchmark: benchmarkData,
+    }
+    writeSessionSchedule(scheduleResult.value)
   }
 
   function saveCurrentSchedule(name) {
@@ -345,13 +603,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     writeSavedSchedules(savedSchedules.value)
   }
 
-  function moveScheduleEntry(entryId, targetDay, targetPeriod, targetRoomId = null, targetTimeslotId = null) {
-    if (!scheduleResult.value?.entries) return false
-    const idx = scheduleResult.value.entries.findIndex((e) => e.id === entryId)
-    if (idx === -1) return false
-
-    scheduleUndoStack.value.push(JSON.parse(JSON.stringify(scheduleResult.value.entries)))
-    if (scheduleUndoStack.value.length > 30) scheduleUndoStack.value.shift()
+  /**
+   * Move a schedule entry.
+   * When linked to a Backend schedule (`backendScheduleId`), commits transactionally via
+   * POST /api/schedules/:id/edit with optimistic concurrency (`expectedVersion`).
+   */
+  async function moveScheduleEntry(entryId, targetDay, targetPeriod, targetRoomId = null, targetTimeslotId = null) {
+    if (!scheduleResult.value?.entries) return { ok: false }
+    const entry = scheduleResult.value.entries.find((e) => e.id === entryId)
+    if (!entry) return { ok: false }
 
     const ts =
       (targetTimeslotId
@@ -361,21 +621,59 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         (t) => String(t.day).trim() === targetDay && Number(t.period) === Number(targetPeriod),
       )
 
-    const nextEntries = scheduleResult.value.entries.map((entry) => {
-      if (entry.id !== entryId) return entry
-      const nextRoom = targetRoomId
-        ? datasets.value.room.find((r) => String(r.room_id).trim() === String(targetRoomId))
+    const resolvedTimeslotId = ts ? String(ts.timeslot_id).trim() : entry.timeslot_id
+    const resolvedRoomId = targetRoomId || entry.room_id
+
+    const auth = useAuth()
+    if (auth.isBackendSession && scheduleResult.value.backendScheduleId && Number.isInteger(entry.backendIndex)) {
+      const editRes = await editScheduleOnBackend(scheduleResult.value.backendScheduleId, {
+        dryRun: false,
+        expectedVersion: scheduleResult.value.backendScheduleVersion || 1,
+        allowInvalid: false,
+        edits: [
+          {
+            op: 'move',
+            index: entry.backendIndex,
+            timeslot_id: resolvedTimeslotId,
+            room_id: resolvedRoomId,
+          },
+        ],
+      })
+      const refreshed = await fetchScheduleFromBackend(scheduleResult.value.backendScheduleId, { view: 'list' })
+      const entries = mapBackendAssignmentsToEntries(refreshed.assignments || []).map((e) =>
+        e.group_id === entry.group_id && e.timeslot_id === resolvedTimeslotId && e.subject_id === entry.subject_id
+          ? { ...e, manuallyMoved: true }
+          : e,
+      )
+      scheduleResult.value = {
+        ...scheduleResult.value,
+        entries,
+        backendScheduleVersion: editRes.schedule.version,
+        backendUndoAvailable: editRes.schedule.undoAvailable,
+      }
+      writeSessionSchedule(scheduleResult.value)
+      return { ok: true, mode: 'backend', version: editRes.schedule.version }
+    }
+
+    // Offline / local fallback move
+    scheduleUndoStack.value.push(JSON.parse(JSON.stringify(scheduleResult.value.entries)))
+    if (scheduleUndoStack.value.length > 30) scheduleUndoStack.value.shift()
+
+    const nextEntries = scheduleResult.value.entries.map((item) => {
+      if (item.id !== entryId) return item
+      const nextRoom = resolvedRoomId
+        ? datasets.value.room.find((r) => String(r.room_id).trim() === String(resolvedRoomId))
         : null
       return {
-        ...entry,
-        timeslot_id: ts ? String(ts.timeslot_id).trim() : entry.timeslot_id,
+        ...item,
+        timeslot_id: resolvedTimeslotId,
         day: targetDay,
         period: Number(targetPeriod),
-        start: ts ? String(ts.start).trim() : entry.start,
-        end: ts ? String(ts.end).trim() : entry.end,
-        room_id: nextRoom ? String(nextRoom.room_id).trim() : entry.room_id,
-        room_name: nextRoom ? String(nextRoom.room_name).trim() : entry.room_name,
-        room_type: nextRoom ? String(nextRoom.room_type).trim() : entry.room_type,
+        start: ts ? String(ts.start).trim() : item.start,
+        end: ts ? String(ts.end).trim() : item.end,
+        room_id: nextRoom ? String(nextRoom.room_id).trim() : item.room_id,
+        room_name: nextRoom ? String(nextRoom.room_name).trim() : item.room_name,
+        room_type: nextRoom ? String(nextRoom.room_type).trim() : item.room_type,
         manuallyMoved: true,
       }
     })
@@ -385,11 +683,33 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       entries: nextEntries,
     }
     writeSessionSchedule(scheduleResult.value)
-    return true
+    return { ok: true, mode: 'local' }
   }
 
-  function undoScheduleMove() {
-    if (!scheduleResult.value || scheduleUndoStack.value.length === 0) return false
+  /**
+   * Undo the latest move (via Backend POST /api/schedules/:id/undo when linked, or local stack).
+   */
+  async function undoScheduleMove() {
+    if (!scheduleResult.value) return false
+    const auth = useAuth()
+
+    if (auth.isBackendSession && scheduleResult.value.backendScheduleId) {
+      if (!scheduleResult.value.backendUndoAvailable) return false
+      const undoRes = await undoScheduleOnBackend(scheduleResult.value.backendScheduleId, {
+        expectedVersion: scheduleResult.value.backendScheduleVersion || 1,
+      })
+      const refreshed = await fetchScheduleFromBackend(scheduleResult.value.backendScheduleId, { view: 'list' })
+      scheduleResult.value = {
+        ...scheduleResult.value,
+        entries: mapBackendAssignmentsToEntries(refreshed.assignments || []),
+        backendScheduleVersion: undoRes.schedule.version,
+        backendUndoAvailable: undoRes.schedule.undoAvailable,
+      }
+      writeSessionSchedule(scheduleResult.value)
+      return true
+    }
+
+    if (scheduleUndoStack.value.length === 0) return false
     const previous = scheduleUndoStack.value.pop()
     scheduleResult.value = {
       ...scheduleResult.value,
@@ -411,6 +731,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       customConstraints: customConstraints.value,
       seedMode: seedMode.value,
       fixedSeed: fixedSeed.value,
+      solveStrategy: solveStrategy.value,
+      timeLimitSec: timeLimitSec.value,
       cleansingLog: cleansingLog.value,
       scheduleResult: scheduleResult.value,
     }
@@ -435,6 +757,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
     if (payload.seedMode === 'fixed' || payload.seedMode === 'random') seedMode.value = payload.seedMode
     if (Number.isInteger(payload.fixedSeed)) fixedSeed.value = payload.fixedSeed
+    if (payload.solveStrategy) solveStrategy.value = payload.solveStrategy
+    if (Number.isFinite(payload.timeLimitSec)) timeLimitSec.value = payload.timeLimitSec
+    backendDatasetId.value = null
+    backendDatasetVersion.value = null
+    backendDatasetDirty.value = true
     cleansingLog.value = Array.isArray(payload.cleansingLog) ? [...payload.cleansingLog] : []
     undoStack.value = []
     scheduleResult.value = payload.scheduleResult || null
@@ -446,10 +773,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     datasets,
     fileNames,
     meta,
+    backendDatasetId,
+    backendDatasetVersion,
+    backendDatasetName,
+    backendDatasetDirty,
+    backendDatasetsList,
     specialRules,
     customConstraints,
     seedMode,
     fixedSeed,
+    solveStrategy,
+    timeLimitSec,
     undoStack,
     cleansingLog,
     scheduleResult,
@@ -463,10 +797,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     hasSchedule,
     liveAudit,
     enabledCustomConstraintsCount,
+    undoMoveCount,
     setTableRows,
     clearTable,
     clearAllDatasets,
     loadSampleData,
+    loadSampleFromBackend,
+    syncDatasetToBackend,
+    refreshBackendDatasetsList,
+    loadBackendDatasetById,
+    removeBackendDataset,
     toggleSpecialRule,
     updateCell,
     addEmptyRow,
@@ -478,6 +818,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     toggleCustomConstraint,
     removeCustomConstraint,
     setScheduleResult,
+    attachBenchmarkResult,
     saveCurrentSchedule,
     loadSavedSchedule,
     deleteSavedSchedule,

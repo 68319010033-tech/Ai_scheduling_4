@@ -23,15 +23,19 @@ import CustomConstraintsEditor from '../components/CustomConstraintsEditor.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { tr } from '../lib/preferences'
 import { HARD_CONSTRAINTS_META, SPECIAL_CONSTRAINTS_META } from '../lib/schemas'
-import { generateScheduleRequest } from '../services/schedulerService'
+import { generateScheduleRequest, runLiveBackendBenchmark } from '../services/schedulerService'
+import { useAuth } from '../stores/auth'
 import { useWorkspaceStore } from '../stores/workspace'
 
 const router = useRouter()
+const auth = useAuth()
 const ws = useWorkspaceStore()
 
 const status = ref('idle') // 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 const progressPct = ref(0)
 const progressLabel = ref('')
+const queueInfo = ref(null)
+const runningBenchmark = ref(false)
 const errorMessage = ref('')
 const snapshotName = ref('')
 const showAllHardRules = ref(false)
@@ -58,6 +62,7 @@ async function handleRunSolver() {
   status.value = 'running'
   progressPct.value = 5
   progressLabel.value = tr('เริ่มต้นระบบจัดตาราง AI...', 'Initializing AI Scheduler...')
+  queueInfo.value = null
   errorMessage.value = ''
 
   const effectiveSeed =
@@ -70,15 +75,30 @@ async function handleRunSolver() {
   abortController = new AbortController()
 
   try {
+    let datasetId = null
+    const useBackend = auth.isBackendSession
+    if (useBackend) {
+      progressLabel.value = tr('กำลังซิงก์ชุดข้อมูล 7 ไฟล์ขึ้น Backend...', 'Syncing 7 CSV datasets to Backend...')
+      const synced = await ws.syncDatasetToBackend({ autoCleanse: true })
+      datasetId = synced?.id || ws.backendDatasetId
+    }
+
     const result = await generateScheduleRequest({
+      useBackend,
+      datasetId,
       datasets: ws.datasets,
       specialRules: [...ws.specialRules],
       customConstraints: ws.customConstraints,
+      strategy: ws.solveStrategy,
       seed: effectiveSeed,
+      timeLimitSec: Number(ws.timeLimitSec) || 20,
       signal: abortController.signal,
       onProgress: (pct, thMsg, enMsg) => {
         progressPct.value = pct
         progressLabel.value = tr(thMsg, enMsg)
+      },
+      onQueueStatus: (q) => {
+        queueInfo.value = q
       },
     })
     ws.setScheduleResult(result)
@@ -93,6 +113,31 @@ async function handleRunSolver() {
     }
   } finally {
     abortController = null
+    queueInfo.value = null
+  }
+}
+
+async function handleRunBackendBenchmark() {
+  if (!auth.isBackendSession || !ws.isReadyToGenerate || runningBenchmark.value) return
+  runningBenchmark.value = true
+  try {
+    const synced = await ws.syncDatasetToBackend({ autoCleanse: true })
+    const datasetId = synced?.id || ws.backendDatasetId
+    const seed = ws.scheduleResult?.seed ?? ws.fixedSeed ?? 42
+    const bmk = await runLiveBackendBenchmark({
+      datasetId,
+      specialRules: [...ws.specialRules],
+      seed,
+      timeLimitSec: Math.min(30, Number(ws.timeLimitSec) || 15),
+    })
+    ws.attachBenchmarkResult(bmk)
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('เปรียบเทียบ OR-Tools CP-SAT กับ Baseline ไม่สำเร็จ', 'Backend benchmark comparison failed.'),
+      { title: tr('เปรียบเทียบไม่สำเร็จ', 'Benchmark Error'), tone: 'error' },
+    )
+  } finally {
+    runningBenchmark.value = false
   }
 }
 
@@ -391,6 +436,37 @@ async function handleDeleteSaved(snap) {
             </div>
           </div>
 
+          <!-- Backend Solver Strategy & Time Limit (shown when connected to Backend :4000) -->
+          <div v-if="auth.isBackendSession" class="mt-4 grid gap-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 sm:grid-cols-2">
+            <div>
+              <label for="solver-strategy" class="block text-xs font-semibold text-slate-700">
+                {{ tr('อัลกอริทึม Backend (OR-Tools)', 'Backend Strategy (OR-Tools)') }}
+              </label>
+              <select
+                id="solver-strategy"
+                v-model="ws.solveStrategy"
+                class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+              >
+                <option value="agentic">{{ tr('Agentic CP-SAT + Adaptive Repair (แนะนำ)', 'Agentic CP-SAT + Repair (Recommended)') }}</option>
+                <option value="cpsat">{{ tr('OR-Tools CP-SAT มาตรฐาน', 'Standard OR-Tools CP-SAT') }}</option>
+                <option value="greedy">{{ tr('Greedy MRV Baseline', 'Greedy MRV Baseline') }}</option>
+              </select>
+            </div>
+            <div>
+              <label for="solver-timelimit" class="block text-xs font-semibold text-slate-700">
+                {{ tr('เวลาคำนวณสูงสุด (วินาที)', 'Time Limit (seconds)') }}
+              </label>
+              <input
+                id="solver-timelimit"
+                v-model.number="ws.timeLimitSec"
+                type="number"
+                min="1"
+                max="120"
+                class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+              />
+            </div>
+          </div>
+
           <div class="mt-5 flex gap-2">
             <button
               type="button"
@@ -447,6 +523,14 @@ async function handleDeleteSaved(snap) {
                   :style="{ width: `${progressPct}%` }"
                 />
               </div>
+              <p v-if="queueInfo" class="font-mono text-[11px] text-emerald-800">
+                {{
+                  tr(
+                    `สถานะคิว FIFO Backend: กำลังรัน ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} • รอคิว ${queueInfo.queuedCount}`,
+                    `Backend FIFO Queue: Active ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} • Queued ${queueInfo.queuedCount}`,
+                  )
+                }}
+              </p>
             </div>
 
             <!-- Cancelled -->
@@ -572,25 +656,42 @@ async function handleDeleteSaved(snap) {
       <!-- AI Benchmark Comparison + Agentic Pipeline Trace (Rubric AI: 20 pts!) -->
       <section v-if="ws.scheduleResult" class="mt-5 grid gap-5 xl:grid-cols-2">
         <!-- Baseline vs AI Benchmark Table -->
-        <div v-if="baseline" class="card">
-          <div class="flex items-center gap-2.5">
-            <div class="icon-tile"><GitCompareArrows class="size-5" /></div>
-            <div>
-              <p class="section-label">{{ tr('หลักฐานเปรียบเทียบอัลกอริทึม (AI BENCHMARK)', 'BASELINE VS AI BENCHMARK') }}</p>
-              <h2 class="mt-0.5 text-base font-bold">
-                {{ tr('เทียบ Baseline Greedy vs AI CSP+MRV+Repair (ข้อมูล & Seed เดียวกัน)', 'Baseline Greedy vs AI Solver (Same Data & Seed)') }}
-              </h2>
+        <div class="card">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <div class="icon-tile"><GitCompareArrows class="size-5" /></div>
+              <div>
+                <p class="section-label">{{ tr('หลักฐานเปรียบเทียบอัลกอริทึม (AI BENCHMARK)', 'BASELINE VS AI BENCHMARK') }}</p>
+                <h2 class="mt-0.5 text-base font-bold">
+                  {{
+                    baseline?.source === 'backend'
+                      ? tr('เทียบ Greedy Baseline vs OR-Tools CP-SAT (Backend)', 'Greedy Baseline vs OR-Tools CP-SAT (Backend)')
+                      : tr('เทียบ Baseline Greedy vs AI Solver (ข้อมูล & Seed เดียวกัน)', 'Baseline Greedy vs AI Solver (Same Data & Seed)')
+                  }}
+                </h2>
+              </div>
             </div>
+            <button
+              v-if="auth.isBackendSession"
+              type="button"
+              class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+              :disabled="runningBenchmark"
+              @click="handleRunBackendBenchmark"
+            >
+              <Loader2 v-if="runningBenchmark" class="size-3.5 animate-spin" />
+              <GitCompareArrows v-else class="size-3.5 text-primary-700" />
+              <span>{{ runningBenchmark ? tr('กำลังเทียบ CP-SAT...', 'Comparing...') : tr('รันเทียบ CP-SAT จริง', 'Run CP-SAT Compare') }}</span>
+            </button>
           </div>
 
-          <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+          <div v-if="baseline" class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
             <table class="w-full border-collapse text-left text-xs font-table">
               <thead class="bg-slate-50 text-slate-600">
                 <tr>
                   <th class="border-b border-slate-200 px-3 py-2.5">{{ tr('ตัวชี้วัด', 'Metric') }}</th>
                   <th class="border-b border-slate-200 px-3 py-2.5 text-center">{{ tr('Baseline Greedy', 'Baseline Greedy') }}</th>
                   <th class="border-b border-slate-200 bg-emerald-50 px-3 py-2.5 text-center text-emerald-900">
-                    {{ tr('AI CSP+MRV+Repair', 'AI CSP+MRV+Repair') }}
+                    {{ baseline.source === 'backend' ? 'OR-Tools CP-SAT' : 'AI CSP+MRV+Repair' }}
                   </th>
                 </tr>
               </thead>
@@ -601,7 +702,7 @@ async function handleDeleteSaved(snap) {
                     {{ baseline.scheduled }} / {{ baseline.totalRequired }}
                   </td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
-                    {{ activeAudit.totalScheduled }} / {{ activeAudit.totalRequired }}
+                    {{ baseline.aiScheduled ?? activeAudit.totalScheduled }} / {{ baseline.totalRequired }}
                   </td>
                 </tr>
                 <tr>
@@ -610,40 +711,36 @@ async function handleDeleteSaved(snap) {
                     {{ baseline.unscheduled }}
                   </td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
-                    {{ Math.max(0, activeAudit.totalRequired - activeAudit.totalScheduled) }}
+                    {{ Math.max(0, baseline.totalRequired - (baseline.aiScheduled ?? activeAudit.totalScheduled)) }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('จำนวนข้อขัดแย้ง (H1–H10 + A–E)', 'Constraint Violations') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums text-amber-700">{{ baseline.violations }}</td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
-                    {{ activeAudit.totalViolations }}
-                  </td>
-                </tr>
-                <tr>
-                  <td class="px-3 py-2 font-semibold">{{ tr('อัตราการใช้ห้องเรียน', 'Room Utilization') }}</td>
-                  <td class="px-3 py-2 text-center tabular-nums">{{ baseline.roomUtilizationPct }}%</td>
-                  <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-900">
-                    {{ activeAudit.kpi.roomUtilizationPct }}%
+                    {{ baseline.aiViolations ?? activeAudit.totalViolations }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('เวลาคำนวณ', 'Runtime') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums">{{ baseline.durationMs }} ms</td>
                   <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums">
-                    {{ ws.scheduleResult.durationMs }} ms
+                    {{ baseline.aiDurationMs ?? ws.scheduleResult.durationMs }} ms
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p class="mt-2.5 text-xs text-slate-600">
+          <p v-if="baseline" class="mt-2.5 text-xs text-slate-600">
             {{
               tr(
-                `ผลลัพธ์ชี้ชัดว่าวิธี AI จัดคาบเพิ่มจาก Baseline ได้ +${Math.max(0, activeAudit.totalScheduled - baseline.scheduled)} คาบ โดยป้องกันปัญหากลุ่มเล็กแย่งห้องใหญ่ด้วย MRV + Best-Fit Room + Ejection Repair`,
-                `AI solver schedules +${Math.max(0, activeAudit.totalScheduled - baseline.scheduled)} more periods than Baseline by resolving large-room bottlenecks via MRV + Best-Fit Room + Ejection Repair.`,
+                `วิธี AI จัดคาบเพิ่มจาก Baseline ได้ +${Math.max(0, (baseline.aiScheduled ?? activeAudit.totalScheduled) - baseline.scheduled)} คาบ และลดข้อขัดแย้งลง ${Math.max(0, baseline.violations - (baseline.aiViolations ?? activeAudit.totalViolations))} รายการ`,
+                `AI solver scheduled +${Math.max(0, (baseline.aiScheduled ?? activeAudit.totalScheduled) - baseline.scheduled)} more periods and reduced violations by ${Math.max(0, baseline.violations - (baseline.aiViolations ?? activeAudit.totalViolations))}.`,
               )
             }}
+          </p>
+          <p v-else class="mt-4 rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
+            {{ tr('กดปุ่ม "รันเทียบ CP-SAT จริง" ด้านบนเพื่อเรียก POST /api/benchmarks/compare เทียบ Greedy Baseline กับ OR-Tools CP-SAT บน Seed เดียวกัน', 'Click "Run CP-SAT Compare" above to call POST /api/benchmarks/compare on the exact same dataset & seed.') }}
           </p>
         </div>
 
@@ -654,7 +751,7 @@ async function handleDeleteSaved(snap) {
             <div>
               <p class="section-label">{{ tr('บันทึกการทำงานแบบ AGENTIC PIPELINE', 'AGENTIC EXECUTION TRACE') }}</p>
               <h2 class="mt-0.5 text-base font-bold">
-                {{ tr('บทบาทการทำงานจริง 4 ขั้นตอน (อธิบายได้และทำซ้ำได้)', '4-Agent Transparent Pipeline Log') }}
+                {{ tr('บทบาทการทำงานจริง (อธิบายได้และทำซ้ำได้)', 'Transparent Agentic Pipeline Log') }}
               </h2>
             </div>
           </div>
@@ -666,10 +763,16 @@ async function handleDeleteSaved(snap) {
               class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
             >
               <div class="flex items-center justify-between gap-2">
-                <p class="font-bold text-primary-900">{{ tr(step.roleTh, step.roleEn) }}</p>
-                <span class="font-mono text-[11px] text-slate-500">{{ step.durationMs }} ms</span>
+                <p class="font-bold text-primary-900">
+                  {{ step.roleTh ? tr(step.roleTh, step.roleEn) : `${idx + 1}. ${step.agent}` }}
+                </p>
+                <span class="font-mono text-[11px] text-slate-500">
+                  {{ step.durationMs !== undefined ? `${step.durationMs} ms` : step.status || '' }}
+                </span>
               </div>
-              <p class="mt-1 text-slate-600">{{ tr(step.summaryTh, step.summaryEn) }}</p>
+              <p class="mt-1 text-slate-600">
+                {{ step.summaryTh ? tr(step.summaryTh, step.summaryEn) : step.summary }}
+              </p>
             </li>
           </ol>
         </div>

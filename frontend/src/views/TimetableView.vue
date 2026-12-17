@@ -110,8 +110,26 @@ function secondaryFilterLabel() {
   return tr('ครูที่ปรึกษาทั้งหมด', 'All Advisors')
 }
 
-function handleMoveEntry({ entryId, day, period, roomId, timeslotId }) {
-  ws.moveScheduleEntry(entryId, day, period, roomId, timeslotId)
+async function handleMoveEntry({ entryId, day, period, roomId, timeslotId }) {
+  try {
+    await ws.moveScheduleEntry(entryId, day, period, roomId, timeslotId)
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('ไม่สามารถย้ายคาบเรียนบน Backend ได้ (อาจมีข้อขัดแย้งหรือเวอร์ชันเปลี่ยน)', 'Failed to commit schedule move on Backend.'),
+      { title: tr('ย้ายคาบไม่สำเร็จ', 'Move Failed'), tone: 'error' },
+    )
+  }
+}
+
+async function handleUndoMove() {
+  try {
+    await ws.undoScheduleMove()
+  } catch (err) {
+    await modalRef.value?.notify(
+      err?.message || tr('ไม่สามารถย้อนการย้ายคาบได้', 'Could not undo schedule edit.'),
+      { title: tr('ย้อนกลับไม่สำเร็จ', 'Undo Failed'), tone: 'error' },
+    )
+  }
 }
 
 function handleInspectLesson(payload) {
@@ -167,11 +185,11 @@ async function handleExportPng() {
         v-if="ws.hasSchedule"
         type="button"
         class="btn-ghost"
-        :disabled="ws.scheduleUndoStack.length === 0"
-        @click="ws.undoScheduleMove()"
+        :disabled="ws.undoMoveCount === 0"
+        @click="handleUndoMove"
       >
         <Undo2 class="size-4" />
-        <span>{{ tr(`ย้อนย้าย (${ws.scheduleUndoStack.length})`, `Undo Move (${ws.scheduleUndoStack.length})`) }}</span>
+        <span>{{ tr(`ย้อนย้าย (${ws.undoMoveCount})`, `Undo Move (${ws.undoMoveCount})`) }}</span>
       </button>
 
       <button
