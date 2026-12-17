@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { evaluateBlockMoveTarget } from '../src/lib/mockSolver.js'
-import { buildGridMatrix, makeSplitBreakKey } from '../src/lib/timetableFormat.js'
+import {
+  buildFormalEntityHeader,
+  buildFormalEntitySummary,
+  buildGridMatrix,
+  formatFormalCellLines,
+  makeSplitBreakKey,
+} from '../src/lib/timetableFormat.js'
 
 const TIMESLOTS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].flatMap((day, dIdx) =>
   Array.from({ length: 10 }, (_, idx) => {
@@ -185,4 +191,54 @@ test('evaluateBlockMoveTarget validates multi-period block shifts and rejects Pe
   const singleSplitMove = evaluateBlockMoveTarget(allEntries, [blockEntries[0]], 'Tue', 1, workspace)
   assert.equal(singleSplitMove.valid, true)
   assert.deepEqual(singleSplitMove.targetPeriods, [1])
+})
+
+test('formal export helpers build 2-column summary with totals and bracketed room line', () => {
+  const subjects = Array.from({ length: 11 }, (_, idx) => ({
+    subject_id: `21901-${String(1001 + idx)}`,
+    subject_name: `รายวิชา ${idx + 1}`,
+    theory: '1',
+    practice: '2',
+    credit: '2',
+  }))
+  const entries = subjects.map((s, idx) =>
+    makeEntry({
+      id: `f-${idx}`,
+      day: 'Mon',
+      period: (idx % 4) + 1,
+      subject_id: s.subject_id,
+      subject_name: s.subject_name,
+    }),
+  )
+
+  const summary = buildFormalEntitySummary(entries, subjects)
+  assert.equal(summary.rows.length, 11)
+  assert.equal(summary.rowCount, 8)
+  assert.equal(summary.leftRows.length, 8)
+  assert.equal(summary.rightRows.length, 3)
+  assert.equal(summary.totals.theory, 11)
+  assert.equal(summary.totals.practice, 22)
+  assert.equal(summary.totals.credit, 22)
+  assert.equal(summary.totals.hours, 33)
+
+  const linesGroup = formatFormalCellLines(entries[0], 'group')
+  assert.deepEqual(linesGroup, ['21901-1001', 'ครูสมชาย', '[ห้อง 101]'])
+  const linesTeacher = formatFormalCellLines(entries[0], 'teacher')
+  assert.deepEqual(linesTeacher, ['21901-1001', 'ปวส.1 IT', '[ห้อง 101]'])
+
+  const header = buildFormalEntityHeader({
+    entity: { id: 'G1', code: 'G1', name: 'ปวส.1 IT' },
+    mode: 'group',
+    datasets: {
+      student_group: [{ group_id: 'G1', group_name: 'ปวส.1 IT', student_count: '18', advisor: 'T1' }],
+      teacher: [{ teacher_id: 'T1', teacher_name: 'นายนิราชัน กุลชัย', role: 'Teacher' }],
+    },
+    entityEntries: entries,
+    meta: { institutionTh: 'วิทยาลัยเทคนิคเลย', termTh: '2/2568' },
+    isEn: false,
+  })
+  assert.equal(header.institution, 'วิทยาลัยเทคนิคเลย')
+  assert.equal(header.docTitle, 'ตารางเรียนนักเรียน นักศึกษา')
+  assert.equal(header.infoRows[2].value, 'นายนิราชัน กุลชัย')
+  assert.equal(header.infoRows[3].value, '18 คน')
 })
