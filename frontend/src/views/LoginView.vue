@@ -31,8 +31,6 @@ const formError = ref('')
 const formSuccess = ref('')
 const googleBtnRef = ref(null)
 
-const ORBIT_RADII = [273, 334, 405, 486, 580, 685, 805]
-
 function syncRouteMode() {
   if (route.name === 'reset-password' || route.query.token) {
     mode.value = 'reset'
@@ -182,7 +180,7 @@ function loadGoogleButton() {
     window.google.accounts.id.renderButton(googleBtnRef.value, {
       theme: 'outline',
       size: 'large',
-      width: 360,
+      width: Math.max(220, Math.min(360, googleBtnRef.value.clientWidth || 360)),
     })
   }
 
@@ -219,37 +217,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="auth-page relative isolate grid min-h-dvh place-items-center overflow-hidden px-4 py-14">
-    <!-- Floating Theme & Language Controls -->
-    <div class="fixed right-4 top-4 z-20 sm:right-6 sm:top-6">
+  <main class="auth-page isolate grid min-h-dvh grid-cols-1 place-items-center px-4">
+    <div class="mt-4 justify-self-end self-start sm:mt-6 sm:mr-2">
       <PreferenceControls variant="floating" />
     </div>
-
-    <!-- Animated Concentric Orbit SVG Backdrop -->
-    <svg
-      class="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-[155vmax] w-[155vmax] -translate-x-1/2 -translate-y-1/2 opacity-50"
-      viewBox="0 0 1800 1800"
-      fill="none"
-      aria-hidden="true"
-    >
-      <g
-        v-for="(radius, idx) in ORBIT_RADII"
-        :key="radius"
-        class="orbit-ring"
-        :class="idx % 2 === 0 ? 'spin-cw' : 'spin-ccw'"
-        :style="{ '--orbit-dur': `${52 + idx * 14}s` }"
-      >
-        <circle
-          cx="900"
-          cy="900"
-          :r="radius"
-          stroke="rgba(167, 243, 208, 0.2)"
-          stroke-width="1.5"
-          :stroke-dasharray="idx % 2 === 0 ? '18 14 6 14' : '120 40 24 40'"
-        />
-        <circle :cx="900 + radius" cy="900" r="5" fill="rgba(167, 243, 208, 0.72)" />
-      </g>
-    </svg>
 
     <!-- Centered Auth Panel -->
     <section class="auth-panel w-full max-w-[460px] rounded-2xl border border-emerald-100 bg-white px-5 py-7 shadow-2xl sm:px-9 sm:py-9">
@@ -416,7 +387,7 @@ onMounted(async () => {
         v-if="auth.authConfig.googleEnabled && (mode === 'login' || mode === 'register')"
         class="mt-4 flex justify-center"
       >
-        <div ref="googleBtnRef" />
+        <div ref="googleBtnRef" class="w-full max-w-[360px]" />
       </div>
 
       <!-- Quick Demo Entry -->
@@ -443,43 +414,51 @@ onMounted(async () => {
 
 <style scoped>
 .auth-page {
-  background: radial-gradient(ellipse at 50% 48%, #087158 0%, #064e3b 46%, #032c22 100%);
+  --campus: url('../assets/school-courtyard.webp');
+  --campus-base: #042e26;
+  --controls-space: 5.25rem;
+  background-color: var(--campus-base);
+  /* Keep the form centered when space allows, with room for controls on short screens. */
+  grid-template-rows: minmax(var(--controls-space), 1fr) auto minmax(1.5rem, 1fr);
 }
 
-.orbit-ring {
-  transform-origin: 900px 900px;
+.auth-page::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgb(3 40 34 / 28%), rgb(2 56 44 / 36%) 50%, rgb(1 37 29 / 74%)),
+    var(--campus) 21% 44% / cover no-repeat;
 }
 
-.spin-cw {
-  animation: orbit-cw var(--orbit-dur, 60s) linear infinite;
+html[data-theme="dark"] .auth-page {
+  --campus-base: #061a16;
 }
 
-.spin-ccw {
-  animation: orbit-ccw var(--orbit-dur, 72s) linear infinite;
+html[data-theme="dark"] .auth-page::before {
+  opacity: 0.52;
 }
 
-@keyframes orbit-cw {
-  from {
-    transform: rotate(0deg);
+@media (max-width: 700px), (max-width: 1024px) and (orientation: landscape) {
+  .auth-page {
+    --campus: url('../assets/school-courtyard-small.webp');
   }
-  to {
-    transform: rotate(360deg);
-  }
 }
 
-@keyframes orbit-ccw {
-  from {
-    transform: rotate(360deg);
+/* Frame the clock above the form on phones instead of cropping both wings out. */
+@media (max-width: 700px) and (orientation: portrait) {
+  .auth-page {
+    --controls-space: clamp(6.5rem, 36vw, 10rem);
   }
-  to {
-    transform: rotate(0deg);
-  }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .spin-cw,
-  .spin-ccw {
-    animation: none !important;
+  .auth-page::before {
+    bottom: auto;
+    height: 100vw;
+    background:
+      linear-gradient(180deg, rgb(3 40 34 / 26%), rgb(2 56 44 / 36%) 35%, var(--campus-base)),
+      var(--campus) left top / cover no-repeat;
   }
 }
 </style>
