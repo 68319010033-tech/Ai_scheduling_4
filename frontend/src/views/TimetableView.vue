@@ -13,6 +13,7 @@ import {
   Printer,
   Scissors,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Undo2,
   Users,
@@ -25,6 +26,7 @@ import { triggerBlobDownload } from '../lib/csv'
 import { lang, tr } from '../lib/preferences'
 import {
   buildEntitySubjectSummary,
+  formatCustomConstraintLabel,
   formatFilterOptionLabel,
   getEntitiesByMode,
   getEntriesForEntity,
@@ -116,8 +118,8 @@ const activeSpecialRuleCodes = computed(() => {
   return order.filter((code) => list.includes(code))
 })
 
-const specialRuleFilterChips = computed(() => {
-  const chips = activeSpecialRuleCodes.value
+const specialRuleFilterChips = computed(() =>
+  activeSpecialRuleCodes.value
     .map((code) => SPECIAL_RULE_FILTER_META[code])
     .filter(Boolean)
     .map((meta) => ({
@@ -125,29 +127,36 @@ const specialRuleFilterChips = computed(() => {
       code: meta.code,
       label: tr(meta.labelTh, meta.labelEn),
       hint: tr(meta.hintTh, meta.hintEn),
-    }))
-
-  if (ws.enabledCustomConstraintsCount > 0) {
-    const customMeta = SPECIAL_RULE_FILTER_META.CUSTOM
-    chips.push({
-      key: customMeta.key,
-      code: customMeta.code,
-      label: tr(
-        `${customMeta.labelTh} (${ws.enabledCustomConstraintsCount})`,
-        `${customMeta.labelEn} (${ws.enabledCustomConstraintsCount})`,
-      ),
-      hint: tr(customMeta.hintTh, customMeta.hintEn),
-    })
-  }
-  return chips
-})
-
-const activeSpecialRuleChip = computed(
-  () => specialRuleFilterChips.value.find((c) => c.key === activeFilter.value) || null,
+    })),
 )
 
-const activeSpecialRuleMatchCount = computed(() => {
-  if (!activeSpecialRuleChip.value) return 0
+const customConstraintFilterChips = computed(() =>
+  (ws.customConstraints || [])
+    .filter((c) => c?.enabled)
+    .map((c) => {
+      const info = formatCustomConstraintLabel(c, ws.datasets, lang.value === 'en')
+      return {
+        key: `custom:${c.id}`,
+        id: c.id,
+        label: info.label,
+        hint: info.note
+          ? tr(`เงื่อนไขกำหนดเอง "${info.note}": ${info.fullDesc}`, `Custom Rule "${info.note}": ${info.fullDesc}`)
+          : tr(`เงื่อนไขกำหนดเอง: ${info.fullDesc}`, `Custom Rule: ${info.fullDesc}`),
+        targetMode: info.targetMode,
+        targetId: info.targetId,
+      }
+    }),
+)
+
+const activeRuleBannerChip = computed(
+  () =>
+    specialRuleFilterChips.value.find((c) => c.key === activeFilter.value) ||
+    customConstraintFilterChips.value.find((c) => c.key === activeFilter.value) ||
+    null,
+)
+
+const activeRuleMatchCount = computed(() => {
+  if (!activeRuleBannerChip.value) return 0
   return activeEntries.value.filter((entry) =>
     matchesSpecialRuleFilter(entry, activeFilter.value, {
       datasets: ws.datasets,
@@ -156,8 +165,28 @@ const activeSpecialRuleMatchCount = computed(() => {
   ).length
 })
 
-watch(specialRuleFilterChips, (chips) => {
-  if (activeFilter.value.startsWith('rule_') && !chips.some((c) => c.key === activeFilter.value)) {
+async function toggleCustomConstraintFilter(chip) {
+  if (activeFilter.value === chip.key) {
+    activeFilter.value = 'all'
+    return
+  }
+  activeFilter.value = chip.key
+  if (chip.targetMode && chip.targetId) {
+    mode.value = chip.targetMode
+    secondaryFilter.value = ''
+    searchQuery.value = ''
+    await nextTick()
+    if (allEntities.value.some((e) => e.id === chip.targetId)) {
+      selectedEntityId.value = chip.targetId
+    }
+  }
+}
+
+watch([specialRuleFilterChips, customConstraintFilterChips], ([spChips, customChips]) => {
+  if (activeFilter.value.startsWith('rule_') && !spChips.some((c) => c.key === activeFilter.value)) {
+    activeFilter.value = 'all'
+  }
+  if (activeFilter.value.startsWith('custom:') && !customChips.some((c) => c.key === activeFilter.value)) {
     activeFilter.value = 'all'
   }
 })
@@ -538,15 +567,48 @@ async function handleExportPng() {
           </span>
         </div>
 
-        <!-- Contextual Explanation Strip when a Special Rule Filter is Active -->
+        <!-- Dedicated Custom Constraints Filter Row (Shows exact configured constraint names) -->
         <div
-          v-if="activeSpecialRuleChip"
-          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900"
+          v-if="customConstraintFilterChips.length > 0"
+          class="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3"
+        >
+          <span class="mr-1 inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+            <SlidersHorizontal class="size-3.5" />
+            <span>{{ tr('ตัวกรองเงื่อนไขกำหนดเอง:', 'Custom Constraints:') }}</span>
+          </span>
+
+          <button
+            v-for="chip in customConstraintFilterChips"
+            :key="chip.key"
+            type="button"
+            class="max-w-full cursor-pointer rounded-full border px-3 py-1 text-left text-xs font-semibold transition-colors"
+            :class="
+              activeFilter === chip.key
+                ? 'border-amber-700 bg-amber-700 text-white'
+                : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-500 hover:bg-amber-100'
+            "
+            :aria-pressed="activeFilter === chip.key"
+            :title="chip.hint"
+            @click="toggleCustomConstraintFilter(chip)"
+          >
+            <span class="block truncate max-w-[340px]">{{ chip.label }}</span>
+          </button>
+        </div>
+
+        <!-- Contextual Explanation Strip when a Special Rule or Custom Constraint Filter is Active -->
+        <div
+          v-if="activeRuleBannerChip"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs"
+          :class="
+            activeFilter.startsWith('custom:')
+              ? 'border-amber-200 bg-amber-50 text-amber-900'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          "
         >
           <p class="font-medium">
-            {{ activeSpecialRuleChip.hint }}
+            {{ activeRuleBannerChip.hint }}
             <span class="ml-1 font-bold tabular-nums">
-              ({{ tr(`พบ ${activeSpecialRuleMatchCount} คาบในตารางนี้`, `${activeSpecialRuleMatchCount} matching period(s) in this view`) }})
+              ({{ tr(`พบ ${activeRuleMatchCount} คาบในตารางนี้`, `${activeRuleMatchCount} matching period(s) in this view`) }})
             </span>
           </p>
           <button

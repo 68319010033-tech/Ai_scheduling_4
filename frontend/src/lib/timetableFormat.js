@@ -506,10 +506,93 @@ export const SPECIAL_RULE_FILTER_META = {
 }
 
 /**
- * Evaluate whether a lesson entry matches a special-rule highlight filter (`rule_A`..`rule_E`, `rule_custom`).
+ * Build a clear, human-readable bilingual label & hint for a specific custom constraint.
+ */
+export function formatCustomConstraintLabel(constraint, datasets = {}, isEn = false) {
+  if (!constraint) return { label: '', fullDesc: '', targetMode: 'group', targetId: '' }
+  const dayCode = String(constraint.day || '').trim()
+  const dayNamesTh = { Mon: 'จันทร์', Tue: 'อังคาร', Wed: 'พุธ', Thu: 'พฤหัสบดี', Fri: 'ศุกร์' }
+  const dayNamesEn = { Mon: 'Mon', Tue: 'Tue', Wed: 'Wed', Thu: 'Thu', Fri: 'Fri' }
+  const dayText = isEn ? dayNamesEn[dayCode] || dayCode : dayNamesTh[dayCode] || dayCode
+  const periodNum = String(constraint.period || '').trim()
+  const periodText = periodNum
+    ? isEn
+      ? `P${periodNum}`
+      : `คาบ ${periodNum}`
+    : isEn
+      ? 'All day'
+      : 'ทั้งวัน'
+
+  const tid = String(constraint.targetId || '').trim()
+  const note = String(constraint.note || '').trim()
+
+  let targetMode = 'group'
+  let targetDisplay = tid
+  let shortTarget = tid
+
+  if (constraint.type === 'teacher_unavailable') {
+    targetMode = 'teacher'
+    const found = (datasets.teacher || []).find((t) => String(t.teacher_id || '').trim() === tid)
+    const name = found ? String(found.teacher_name || '').trim() : ''
+    targetDisplay = name ? `${tid} (${name})` : tid
+    shortTarget = name || tid
+  } else if (constraint.type === 'room_unavailable') {
+    targetMode = 'room'
+    const found = (datasets.room || []).find((r) => String(r.room_id || '').trim() === tid)
+    const name = found ? String(found.room_name || '').trim() : ''
+    targetDisplay = name ? `${tid} (${name})` : tid
+    shortTarget = name || tid
+  } else {
+    targetMode = 'group'
+    const found = (datasets.student_group || []).find((g) => String(g.group_id || '').trim() === tid)
+    const name = found ? String(found.group_name || '').trim() : ''
+    targetDisplay = name ? `${tid} (${name})` : tid
+    shortTarget = name || tid
+  }
+
+  let fullDesc = ''
+  let shortSummary = ''
+  if (constraint.type === 'teacher_unavailable') {
+    fullDesc = isEn
+      ? `Teacher ${targetDisplay} unavailable on ${dayText} (${periodText})`
+      : `ครู ${targetDisplay} ไม่ว่าง วัน${dayText} (${periodText})`
+    shortSummary = isEn ? `${shortTarget} · ${dayText} ${periodText}` : `${shortTarget} • ${dayText} ${periodText}`
+  } else if (constraint.type === 'room_unavailable') {
+    fullDesc = isEn
+      ? `Room ${targetDisplay} closed on ${dayText} (${periodText})`
+      : `ห้อง ${targetDisplay} งดใช้งาน วัน${dayText} (${periodText})`
+    shortSummary = isEn ? `${shortTarget} · ${dayText} ${periodText}` : `${shortTarget} • ${dayText} ${periodText}`
+  } else if (constraint.type === 'group_pin_slot') {
+    const sid = String(constraint.subjectId || '').trim()
+    fullDesc = isEn
+      ? `Pin ${sid} for ${targetDisplay} on ${dayText} ${periodText}`
+      : `ตรึงวิชา ${sid} กลุ่ม ${targetDisplay} วัน${dayText} ${periodText}`
+    shortSummary = isEn ? `${sid} · ${tid} ${dayText} ${periodText}` : `${sid} • ${tid} ${dayText} ${periodText}`
+  } else {
+    const cap = Number(constraint.maxPeriods) || 6
+    fullDesc = isEn
+      ? `Group ${targetDisplay} max ${cap} periods/day`
+      : `กลุ่ม ${targetDisplay} เรียนไม่เกิน ${cap} คาบ/วัน`
+    shortSummary = isEn ? `${tid} ≤ ${cap}/day` : `${tid} ≤ ${cap} คาบ/วัน`
+  }
+
+  const label = note ? `${note} (${shortSummary})` : fullDesc
+  return {
+    label,
+    fullDesc,
+    note,
+    targetMode,
+    targetId: tid,
+  }
+}
+
+/**
+ * Evaluate whether a lesson entry matches a special-rule (`rule_A`..`rule_E`, `rule_custom`)
+ * or individual custom constraint (`custom:<id>`) filter.
  */
 export function matchesSpecialRuleFilter(entry, filterKey, { datasets = {}, customConstraints = [] } = {}) {
-  if (!entry || !filterKey || !String(filterKey).startsWith('rule_')) return true
+  const key = String(filterKey || '')
+  if (!entry || (!key.startsWith('rule_') && !key.startsWith('custom:'))) return true
 
   const sid = String(entry.subject_id || '').trim()
   const gid = String(entry.group_id || '').trim()
@@ -521,7 +604,7 @@ export function matchesSpecialRuleFilter(entry, filterKey, { datasets = {}, cust
   const room = (datasets.room || []).find((r) => String(r.room_id || '').trim() === rid)
   const group = (datasets.student_group || []).find((g) => String(g.group_id || '').trim() === gid)
 
-  if (filterKey === 'rule_A') {
+  if (key === 'rule_A') {
     if (sid === 'HR01' || sid === 'ACT01') return false
     const hasPractice = subj ? Number(subj.practice) > 0 : entry.sessionType === 'Practice'
     const roomType = String(room?.room_type || entry.room_type || '').trim()
@@ -529,28 +612,31 @@ export function matchesSpecialRuleFilter(entry, filterKey, { datasets = {}, cust
     return hasPractice ? roomType === 'Lab' : roomType === 'Theory'
   }
 
-  if (filterKey === 'rule_B') {
+  if (key === 'rule_B') {
     const role = String(teacher?.role || '').trim()
     return role === 'Leader' || (entry.day === 'Tue' && Number(entry.period) === 8)
   }
 
-  if (filterKey === 'rule_C') {
+  if (key === 'rule_C') {
     if (sid !== 'HR01') return false
     const advisor = String(group?.advisor || '').trim()
     return !advisor || tid === advisor
   }
 
-  if (filterKey === 'rule_D') {
+  if (key === 'rule_D') {
     return sid === 'ACT01'
   }
 
-  if (filterKey === 'rule_E') {
+  if (key === 'rule_E') {
     if (sid === 'ACT01') return false
     return subj ? Number(subj.practice) > 0 : entry.sessionType === 'Practice'
   }
 
-  if (filterKey === 'rule_custom') {
-    const enabled = (customConstraints || []).filter((c) => c?.enabled)
+  if (key === 'rule_custom' || key.startsWith('custom:')) {
+    const specificId = key.startsWith('custom:') ? key.slice('custom:'.length) : null
+    const enabled = (customConstraints || []).filter(
+      (c) => c?.enabled && (!specificId || String(c.id) === specificId),
+    )
     return enabled.some((c) => {
       if (c.type === 'group_pin_slot') {
         return (
@@ -584,9 +670,10 @@ export function getSpecialEmptyCellBadge(
   period,
   { activeFilter, mode, entity, datasets = {}, customConstraints = [] } = {},
 ) {
-  if (!activeFilter || !String(activeFilter).startsWith('rule_') || Number(period) === 5) return null
+  const key = String(activeFilter || '')
+  if ((!key.startsWith('rule_') && !key.startsWith('custom:')) || Number(period) === 5) return null
 
-  if (activeFilter === 'rule_B' && day === 'Tue' && Number(period) === 8) {
+  if (key === 'rule_B' && day === 'Tue' && Number(period) === 8) {
     if (mode === 'teacher') {
       const teacher = (datasets.teacher || []).find(
         (t) => String(t.teacher_id || '').trim() === String(entity?.id || '').trim(),
@@ -607,37 +694,42 @@ export function getSpecialEmptyCellBadge(
     }
   }
 
-  if (activeFilter === 'rule_custom' && entity?.id) {
-    const enabled = (customConstraints || []).filter((c) => c?.enabled)
+  if ((key === 'rule_custom' || key.startsWith('custom:')) && entity?.id) {
+    const specificId = key.startsWith('custom:') ? key.slice('custom:'.length) : null
+    const enabled = (customConstraints || []).filter(
+      (c) => c?.enabled && (!specificId || String(c.id) === specificId),
+    )
     if (mode === 'teacher') {
-      const blocked = enabled.some(
+      const matched = enabled.find(
         (c) =>
           c.type === 'teacher_unavailable' &&
           String(c.targetId || '').trim() === String(entity.id).trim() &&
           String(c.day || '').trim() === day &&
           (!String(c.period || '').trim() || Number(c.period) === Number(period)),
       )
-      if (blocked) {
+      if (matched) {
+        const note = String(matched.note || '').trim()
         return {
           tone: 'amber',
-          th: 'ครูไม่ว่าง (กำหนดเอง)',
-          en: 'Teacher Unavailable',
+          th: note || 'ครูไม่ว่าง (กำหนดเอง)',
+          en: note || 'Teacher Unavailable',
         }
       }
     }
     if (mode === 'room') {
-      const blocked = enabled.some(
+      const matched = enabled.find(
         (c) =>
           c.type === 'room_unavailable' &&
           String(c.targetId || '').trim() === String(entity.id).trim() &&
           String(c.day || '').trim() === day &&
           (!String(c.period || '').trim() || Number(c.period) === Number(period)),
       )
-      if (blocked) {
+      if (matched) {
+        const note = String(matched.note || '').trim()
         return {
           tone: 'amber',
-          th: 'งดใช้ห้อง (กำหนดเอง)',
-          en: 'Room Unavailable',
+          th: note || 'งดใช้ห้อง (กำหนดเอง)',
+          en: note || 'Room Unavailable',
         }
       }
     }

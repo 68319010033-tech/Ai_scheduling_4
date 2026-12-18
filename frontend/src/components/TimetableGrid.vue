@@ -157,7 +157,7 @@ function matchesFilter(entry) {
   if (props.activeFilter === 'afternoon') return entry.period >= 6
   if (props.activeFilter === 'special') return entry.subject_id === 'HR01' || entry.subject_id === 'ACT01'
   if (props.activeFilter === 'moved') return Boolean(entry.manuallyMoved)
-  if (String(props.activeFilter).startsWith('rule_')) {
+  if (String(props.activeFilter).startsWith('rule_') || String(props.activeFilter).startsWith('custom:')) {
     return matchesSpecialRuleFilter(entry, props.activeFilter, {
       datasets: ws.datasets,
       customConstraints: ws.customConstraints,
@@ -181,7 +181,7 @@ function isSpecialRuleMatchedCell(cell) {
   return Boolean(
     cell.entry &&
       !props.capturingPng &&
-      String(props.activeFilter).startsWith('rule_') &&
+      (String(props.activeFilter).startsWith('rule_') || String(props.activeFilter).startsWith('custom:')) &&
       matchesFilter(cell.entry),
   )
 }
