@@ -5,6 +5,7 @@ import {
   describeProgressEvent,
   formatDurationLabel,
   formatElapsedClock,
+  getSolverStatusMeta,
   localizeAgentTraceStep,
   mapPhaseToStageIndex,
 } from '../src/lib/solverProgress.js'
@@ -122,4 +123,23 @@ test('formatDurationLabel and formatElapsedClock format cleanly', () => {
   assert.equal(formatDurationLabel(1850, 'en'), '1.85s')
   assert.equal(formatElapsedClock(3450), '00:03.4')
   assert.equal(formatElapsedClock(65200), '01:05.2')
+})
+
+test('getSolverStatusMeta resolves OPTIMAL, FEASIBLE, PARTIAL, INFEASIBLE, and SIGTERM TIMEOUT', () => {
+  assert.equal(getSolverStatusMeta('OPTIMAL').code, 'OPTIMAL')
+  assert.equal(getSolverStatusMeta('OPTIMAL').tone, 'emerald')
+  assert.equal(getSolverStatusMeta('FEASIBLE').code, 'FEASIBLE')
+  assert.equal(getSolverStatusMeta('INFEASIBLE').tone, 'red')
+  assert.equal(
+    getSolverStatusMeta('', { errorMessage: 'Solver worker exited with code=null signal=SIGTERM' }).code,
+    'TIMEOUT',
+  )
+  assert.equal(
+    getSolverStatusMeta('COMPLETED', { audit: { passed: true, totalScheduled: 50, totalRequired: 50 } }).code,
+    'FEASIBLE',
+  )
+  assert.equal(
+    getSolverStatusMeta('', { audit: { passed: false, totalScheduled: 40, totalRequired: 50 } }).code,
+    'PARTIAL',
+  )
 })

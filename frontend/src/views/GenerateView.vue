@@ -33,6 +33,7 @@ import {
   describeProgressEvent,
   formatDurationLabel,
   formatElapsedClock,
+  getSolverStatusMeta,
   localizeAgentTraceStep,
 } from '../lib/solverProgress'
 import {
@@ -96,6 +97,17 @@ const activeStageIndex = computed(() => currentProgress.value?.stageIndex ?? 0)
 
 const localizedAgentTrace = computed(() =>
   (ws.scheduleResult?.agentTrace || []).map((step, idx) => localizeAgentTraceStep(step, idx)),
+)
+
+const completedSolverStatus = computed(() =>
+  getSolverStatusMeta(ws.scheduleResult?.solverStatus, { audit: activeAudit.value }),
+)
+
+const failedSolverStatus = computed(() =>
+  getSolverStatusMeta(lastFailedResult.value?.solverStatus, {
+    audit: lastFailedResult.value?.audit || null,
+    errorMessage: errorMessage.value,
+  }),
 )
 
 const livePrecheckIssues = computed(() => {
@@ -1128,18 +1140,26 @@ async function handleRunBackendBenchmark() {
                   <XCircle class="size-5" />
                 </div>
                 <div>
-                  <h3 class="text-base font-bold text-red-800">
-                    {{
-                      lastFailedResult?.solverStatus === 'INFEASIBLE'
-                        ? tr('ไม่สามารถจัดตารางให้สอดคล้องกับทุกเงื่อนไขพร้อมกันได้', 'Cannot Generate Timetable Under Active Constraints')
-                        : tr('จัดตารางเรียนไม่สำเร็จในรอบนี้', 'Timetable Generation Failed')
-                    }}
-                  </h3>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-base font-bold text-red-800">
+                      {{
+                        lastFailedResult?.solverStatus === 'INFEASIBLE'
+                          ? tr('ไม่สามารถจัดตารางให้สอดคล้องกับทุกเงื่อนไขพร้อมกันได้', 'Cannot Generate Timetable Under Active Constraints')
+                          : tr('จัดตารางเรียนไม่สำเร็จในรอบนี้', 'Timetable Generation Failed')
+                      }}
+                    </h3>
+                    <span
+                      class="status-chip border border-red-300 bg-white font-mono font-bold text-red-700"
+                      :title="tr(failedSolverStatus.descTh, failedSolverStatus.descEn)"
+                    >
+                      {{ tr(failedSolverStatus.labelTh, failedSolverStatus.labelEn) }}
+                    </span>
+                  </div>
                   <p class="mt-1 text-xs text-red-700">
                     {{
                       tr(
-                        `ตรวจพบสาเหตุทั้งหมด ${failedDiagnostics.length || 1} ข้อ — ดูรายละเอียดและแนวทางแก้ไขด้านล่าง`,
-                        `Found ${failedDiagnostics.length || 1} cause(s) — review the breakdown and suggested fixes below.`,
+                        `สถานะตัวจัดตาราง: ${failedSolverStatus.code} • ตรวจพบสาเหตุทั้งหมด ${failedDiagnostics.length || 1} ข้อ`,
+                        `Solver Status: ${failedSolverStatus.code} • Found ${failedDiagnostics.length || 1} cause(s)`,
                       )
                     }}
                   </p>
@@ -1233,8 +1253,8 @@ async function handleRunBackendBenchmark() {
                 <p class="mt-0.5 text-xs opacity-85">
                   {{
                     tr(
-                      `จัดครบ ${activeAudit.totalScheduled} จาก ${activeAudit.totalRequired} คาบ ใช้เวลา ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
-                      `Scheduled ${activeAudit.totalScheduled} of ${activeAudit.totalRequired} periods in ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
+                      `สถานะตัวจัดตาราง: ${completedSolverStatus.code} • จัดครบ ${activeAudit.totalScheduled} จาก ${activeAudit.totalRequired} คาบ ใช้เวลา ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
+                      `Solver Status: ${completedSolverStatus.code} • Scheduled ${activeAudit.totalScheduled} of ${activeAudit.totalRequired} periods in ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
                     )
                   }}
                 </p>
@@ -1242,6 +1262,19 @@ async function handleRunBackendBenchmark() {
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
+              <span
+                class="status-chip border font-mono font-bold"
+                :class="
+                  completedSolverStatus.tone === 'emerald'
+                    ? 'border-primary-700 bg-primary-700 text-white'
+                    : completedSolverStatus.tone === 'amber'
+                      ? 'border-amber-300 bg-white text-amber-800'
+                      : 'border-red-300 bg-white text-red-700'
+                "
+                :title="tr(completedSolverStatus.descTh, completedSolverStatus.descEn)"
+              >
+                {{ tr(completedSolverStatus.labelTh, completedSolverStatus.labelEn) }}
+              </span>
               <span class="status-chip bg-white font-mono text-emerald-900 border border-emerald-200">
                 Seed #{{ ws.scheduleResult.seed }}
               </span>
@@ -1436,6 +1469,15 @@ async function handleRunBackendBenchmark() {
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
+                <tr>
+                  <td class="px-3 py-2 font-semibold">{{ tr('สถานะผลตัวจัดตาราง (Solver Status)', 'Solver Status') }}</td>
+                  <td class="px-3 py-2 text-center font-mono font-bold text-slate-700">
+                    {{ baseline.baselineStatus || (baseline.unscheduled === 0 && baseline.violations === 0 ? 'FEASIBLE' : 'PARTIAL') }}
+                  </td>
+                  <td class="bg-emerald-50 px-3 py-2 text-center font-mono font-bold text-primary-700">
+                    {{ baseline.aiStatus || completedSolverStatus.code }}
+                  </td>
+                </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('คาบที่จัดได้ / คาบทั้งหมด', 'Scheduled / Required') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums">
