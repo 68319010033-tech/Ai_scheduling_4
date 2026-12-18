@@ -12,7 +12,6 @@ import {
   GitCompareArrows,
   History,
   Plus,
-  Sparkles,
   Trash2,
   Undo2,
   WandSparkles,
@@ -265,19 +264,12 @@ async function handleDownloadBackendLog() {
       <div class="empty-state">
         <p class="text-base font-bold text-slate-800">{{ tr('ยังไม่มีข้อมูลสำหรับตรวจสอบ', 'No datasets loaded yet') }}</p>
         <p class="mt-1 text-sm text-slate-600">
-          {{ tr('นำเข้าข้อมูลทั้ง 7 ตาราง หรือโหลดชุดตัวอย่างเพื่อทดลองตรวจสอบและล้างข้อมูล', 'Upload all 7 tables or load a sample dataset to try data validation.') }}
+          {{ tr('กรุณานำเข้าข้อมูลทั้ง 7 ตารางก่อนเริ่มตรวจสอบ หรือเปิดชุดข้อมูลที่บันทึกไว้ด้านล่าง', 'Please upload all 7 tables first, or open a saved dataset below.') }}
         </p>
         <div class="mt-4 flex flex-wrap justify-center gap-2">
-          <button type="button" class="btn-ghost" @click="router.push('/upload')">
-            {{ tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') }}
-          </button>
-          <button
-            type="button"
-            class="btn"
-            @click="ws.loadSampleData('small', { withFormattingDefects: true })"
-          >
-            <Sparkles class="size-4" />
-            <span>{{ tr('โหลดชุดทดสอบล้างข้อมูล', 'Load Cleaning Demo') }}</span>
+          <button type="button" class="btn" @click="router.push('/upload')">
+            <span>{{ tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') }}</span>
+            <ArrowRight class="size-4" />
           </button>
         </div>
       </div>

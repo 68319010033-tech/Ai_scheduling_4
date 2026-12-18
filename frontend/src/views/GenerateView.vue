@@ -12,7 +12,6 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Square,
   XCircle,
 } from 'lucide-vue-next'
@@ -193,19 +192,11 @@ async function handleRunBackendBenchmark() {
       <div class="mt-4 flex flex-wrap justify-center gap-2">
         <button
           type="button"
-          class="btn-ghost"
+          class="btn"
           @click="router.push(!ws.isAllDatasetsLoaded ? '/upload' : '/validate')"
         >
-          {{ !ws.isAllDatasetsLoaded ? tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') : tr('ไปหน้าตรวจสอบข้อมูล', 'Go to Validate') }}
-        </button>
-        <button
-          v-if="!ws.isAllDatasetsLoaded"
-          type="button"
-          class="btn"
-          @click="ws.loadSampleData('medium')"
-        >
-          <Sparkles class="size-4" />
-          <span>{{ tr('โหลดชุดตัวอย่างขนาดกลาง', 'Load Medium Sample') }}</span>
+          <span>{{ !ws.isAllDatasetsLoaded ? tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') : tr('ไปหน้าตรวจสอบข้อมูล', 'Go to Validate') }}</span>
+          <ArrowRight class="size-4" />
         </button>
       </div>
     </div>
