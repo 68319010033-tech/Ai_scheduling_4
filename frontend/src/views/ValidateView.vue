@@ -11,7 +11,6 @@ import {
   Eye,
   GitCompareArrows,
   History,
-  Loader2,
   Plus,
   Sparkles,
   Trash2,
@@ -19,6 +18,7 @@ import {
   WandSparkles,
 } from 'lucide-vue-next'
 import CleaningChanges from '../components/CleaningChanges.vue'
+import SavedDatasetsPanel from '../components/SavedDatasetsPanel.vue'
 import { applyIssueFix, executeSafeAutoFixAll } from '../lib/autoCorrect'
 import { markWhitespace, trimMethod } from '../lib/cleaningPreview'
 import { formatLabel } from '../lib/datasetUpload'
@@ -33,7 +33,6 @@ import { useWorkspaceStore } from '../stores/workspace'
 const router = useRouter()
 const auth = useAuth()
 const ws = useWorkspaceStore()
-const syncingToBackend = ref(false)
 
 const activeTab = ref('teacher')
 const highlightedCell = shallowRef(null)
@@ -44,10 +43,7 @@ const autoCard = ref(null)
 const reviewCard = ref(null)
 const auditCard = ref(null)
 const completionStackRef = ref(null)
-const saveDatasetCardRef = ref(null)
-const saveNameInputRef = ref(null)
-const datasetSaveName = ref(ws.backendDatasetName || '')
-const savedDatasetNotice = ref(null) // { name, version, cloud } | null
+const savedDatasetsRef = ref(null)
 const history = computed(() => [...ws.cleansingLog].reverse())
 const inspector = ref(null)
 const modalRef = ref(null)
@@ -87,7 +83,6 @@ async function jumpToIssue(issue) {
 // old row number after a manual edit, deletion or undo.
 watch(() => ws.datasets, (current) => {
   if (review.value && review.value.datasets !== current) review.value = null
-  savedDatasetNotice.value = null
 })
 
 watch(
@@ -115,12 +110,15 @@ async function scrollToCompletionStack() {
   completionStackRef.value?.focus({ preventScroll: true })
 }
 
-async function scrollToSaveDataset() {
-  await nextTick()
-  saveDatasetCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  setTimeout(() => {
-    saveNameInputRef.value?.focus()
-  }, 220)
+function scrollToSaveDataset() {
+  savedDatasetsRef.value?.focusSaveInput()
+}
+
+function handleSavedDatasetLoaded() {
+  review.value = null
+  showAuditLog.value = false
+  bannerMessage.value = ''
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 function showHistory() {
@@ -190,43 +188,6 @@ async function handleDownloadZip() {
   await downloadCleanedDataZip(ws.datasets, ws.cleansingLog)
 }
 
-async function handleSaveDatasetWithName() {
-  if (!ws.isReadyToGenerate || syncingToBackend.value) return
-  const fallbackName = tr(
-    ws.meta.termTh || 'ชุดข้อมูลตารางเรียน',
-    ws.meta.termEn || 'Cleaned Dataset',
-  )
-  const chosenName = datasetSaveName.value.trim() || fallbackName
-  syncingToBackend.value = true
-  try {
-    if (auth.isBackendSession) {
-      const saved = await ws.syncDatasetToBackend({ name: chosenName, autoCleanse: true })
-      const finalName = saved?.name || chosenName
-      datasetSaveName.value = finalName
-      savedDatasetNotice.value = {
-        name: finalName,
-        version: saved?.version || 1,
-        cloud: true,
-      }
-    } else {
-      const saved = ws.saveDatasetLocal(chosenName)
-      datasetSaveName.value = saved.name
-      savedDatasetNotice.value = {
-        name: saved.name,
-        version: 1,
-        cloud: false,
-      }
-    }
-  } catch (err) {
-    await modalRef.value?.notify(
-      err?.message || tr('ไม่สามารถบันทึกชุดข้อมูลได้ในขณะนี้', 'Could not save dataset right now.'),
-      { title: tr('บันทึกไม่สำเร็จ', 'Save Failed'), tone: 'error' },
-    )
-  } finally {
-    syncingToBackend.value = false
-  }
-}
-
 async function handleDownloadBackendLog() {
   if (!ws.backendDatasetId) return
   try {
@@ -275,11 +236,9 @@ async function handleDownloadBackendLog() {
         v-if="ws.isReadyToGenerate"
         type="button"
         class="btn-ghost"
-        :disabled="syncingToBackend"
         @click="scrollToSaveDataset"
       >
-        <Loader2 v-if="syncingToBackend" class="size-4 animate-spin" />
-        <Cloud v-else class="size-4 text-primary-700" />
+        <Cloud class="size-4 text-primary-700" />
         <span>{{ tr('บันทึกข้อมูล', 'Save Dataset') }}</span>
       </button>
 
@@ -302,25 +261,29 @@ async function handleDownloadBackendLog() {
     </WorkflowHeader>
 
     <!-- Empty State -->
-    <div v-if="ws.loadedDatasetCount === 0" class="empty-state">
-      <p class="text-base font-bold text-slate-800">{{ tr('ยังไม่มีข้อมูลสำหรับตรวจสอบ', 'No datasets loaded yet') }}</p>
-      <p class="mt-1 text-sm text-slate-600">
-        {{ tr('นำเข้าข้อมูลทั้ง 7 ตาราง หรือโหลดชุดตัวอย่างเพื่อทดลองตรวจสอบและล้างข้อมูล', 'Upload all 7 tables or load a sample dataset to try data validation.') }}
-      </p>
-      <div class="mt-4 flex flex-wrap justify-center gap-2">
-        <button type="button" class="btn-ghost" @click="router.push('/upload')">
-          {{ tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') }}
-        </button>
-        <button
-          type="button"
-          class="btn"
-          @click="ws.loadSampleData('small', { withFormattingDefects: true })"
-        >
-          <Sparkles class="size-4" />
-          <span>{{ tr('โหลดชุดทดสอบล้างข้อมูล', 'Load Cleaning Demo') }}</span>
-        </button>
+    <template v-if="ws.loadedDatasetCount === 0">
+      <div class="empty-state">
+        <p class="text-base font-bold text-slate-800">{{ tr('ยังไม่มีข้อมูลสำหรับตรวจสอบ', 'No datasets loaded yet') }}</p>
+        <p class="mt-1 text-sm text-slate-600">
+          {{ tr('นำเข้าข้อมูลทั้ง 7 ตาราง หรือโหลดชุดตัวอย่างเพื่อทดลองตรวจสอบและล้างข้อมูล', 'Upload all 7 tables or load a sample dataset to try data validation.') }}
+        </p>
+        <div class="mt-4 flex flex-wrap justify-center gap-2">
+          <button type="button" class="btn-ghost" @click="router.push('/upload')">
+            {{ tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') }}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            @click="ws.loadSampleData('small', { withFormattingDefects: true })"
+          >
+            <Sparkles class="size-4" />
+            <span>{{ tr('โหลดชุดทดสอบล้างข้อมูล', 'Load Cleaning Demo') }}</span>
+          </button>
+        </div>
       </div>
-    </div>
+
+      <SavedDatasetsPanel class="mt-5" @loaded="handleSavedDatasetLoaded" />
+    </template>
 
     <template v-else>
       <div
@@ -757,76 +720,8 @@ async function handleDownloadBackendLog() {
           </div>
         </div>
 
-        <!-- Card 2: Optional Save Named Dataset -->
-        <div ref="saveDatasetCardRef" class="card">
-          <div class="flex items-start gap-3">
-            <div class="icon-tile shrink-0">
-              <Cloud class="size-5" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <h2 class="text-base font-bold text-slate-800">
-                {{ tr('ต้องการบันทึกชุดข้อมูลนี้ไว้หรือไม่?', 'Save this dataset for later use?') }}
-              </h2>
-              <p class="mt-0.5 text-xs text-slate-600">
-                {{
-                  tr(
-                    'บันทึกเพื่อนำกลับมาใช้งานโดยไม่ต้องอัปโหลดใหม่',
-                    'Save this cleaned dataset so you can reuse it without re-uploading.',
-                  )
-                }}
-              </p>
-
-              <form class="mt-3.5" @submit.prevent="handleSaveDatasetWithName">
-                <label for="save-dataset-name" class="block text-xs font-semibold text-slate-700">
-                  {{ tr('ชื่อชุดข้อมูล', 'Dataset Name') }}
-                </label>
-                <div class="mt-1.5 flex flex-wrap items-center gap-2">
-                  <input
-                    id="save-dataset-name"
-                    ref="saveNameInputRef"
-                    v-model="datasetSaveName"
-                    type="text"
-                    class="min-w-[220px] flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm"
-                    :placeholder="tr('เช่น ภาคเรียนที่ 1 ปีการศึกษา 2569', 'e.g. Semester 1 / 2026')"
-                  />
-                  <button
-                    type="submit"
-                    class="btn min-h-10 rounded-xl px-5 text-xs"
-                    :disabled="syncingToBackend"
-                  >
-                    <Loader2 v-if="syncingToBackend" class="size-4 animate-spin" />
-                    <Cloud v-else class="size-4" />
-                    <span>{{ tr('บันทึก', 'Save') }}</span>
-                  </button>
-                </div>
-              </form>
-
-              <div
-                v-if="savedDatasetNotice"
-                role="status"
-                class="mt-2.5 flex items-center gap-1.5 text-xs font-semibold text-primary-700"
-              >
-                <CheckCircle2 class="size-4 shrink-0" />
-                <span>
-                  {{
-                    savedDatasetNotice.cloud
-                      ? tr(
-                          `บันทึกชุดข้อมูล "${savedDatasetNotice.name}" เรียบร้อยแล้ว (เวอร์ชัน ${savedDatasetNotice.version})`,
-                          `Saved dataset "${savedDatasetNotice.name}" to cloud (v${savedDatasetNotice.version}).`,
-                        )
-                      : tr(
-                          `บันทึกชุดข้อมูล "${savedDatasetNotice.name}" ลงในเครื่องเรียบร้อยแล้ว`,
-                          `Saved dataset "${savedDatasetNotice.name}" locally.`,
-                        )
-                  }}
-                </span>
-              </div>
-              <p v-else class="mt-2 text-xs text-slate-500">
-                {{ tr('สามารถข้ามขั้นตอนนี้ได้', 'You can skip this step and continue directly.') }}
-              </p>
-            </div>
-          </div>
-        </div>
+        <!-- Card 2: Optional Save & Reuse Saved Datasets (Matches SavedSchedulesPanel UI) -->
+        <SavedDatasetsPanel ref="savedDatasetsRef" @loaded="handleSavedDatasetLoaded" />
 
         <!-- Card 3: Ready to Generate Action Bar -->
         <div class="action-bar !mt-0 border-primary-700/25">

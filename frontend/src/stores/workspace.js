@@ -429,10 +429,85 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return record
   }
 
+  function loadSavedDatasetLocal(id) {
+    const found = savedDatasetsLocal.value.find((d) => d.id === id)
+    if (!found || !found.datasets) return false
+    datasets.value = cloneDatasets(found.datasets)
+    const names = {}
+    for (const key of DATASET_ORDER) names[key] = DATASET_SCHEMAS[key].fileName
+    fileNames.value = names
+    datasetFormat.value = ''
+    if (found.meta) meta.value = { ...meta.value, ...found.meta }
+    backendDatasetId.value = null
+    backendDatasetVersion.value = null
+    backendDatasetName.value = found.name || ''
+    backendDatasetDirty.value = true
+    undoStack.value = []
+    cleansingLog.value = Array.isArray(found.cleansingLog) ? [...found.cleansingLog] : []
+    scheduleResult.value = null
+    scheduleUndoStack.value = []
+    splitBreaks.value = []
+    writeSessionSchedule(null)
+    writeSplitBreaks([])
+    return true
+  }
+
+  function deleteSavedDatasetLocal(id) {
+    savedDatasetsLocal.value = savedDatasetsLocal.value.filter((d) => d.id !== id)
+    writeSavedDatasetsLocal(savedDatasetsLocal.value)
+  }
+
+  function exportSavedDatasetLocalPayload(id) {
+    const found = savedDatasetsLocal.value.find((d) => d.id === id)
+    if (!found) return null
+    return {
+      version: 2,
+      schema: 'AI60-FINAL',
+      exportedAt: new Date().toISOString(),
+      snapshotName: found.name,
+      meta: found.meta || meta.value,
+      datasets: found.datasets,
+      fileNames: {},
+      specialRules: specialRules.value,
+      customConstraints: customConstraints.value,
+      seedMode: seedMode.value,
+      fixedSeed: fixedSeed.value,
+      solveStrategy: solveStrategy.value,
+      timeLimitSec: timeLimitSec.value,
+      cleansingLog: found.cleansingLog || [],
+      scheduleResult: null,
+      splitBreaks: [],
+    }
+  }
+
+  async function exportBackendDatasetPayload(datasetId) {
+    const res = await getDatasetOnBackend(datasetId, { includeRows: true })
+    const rec = res?.dataset
+    if (!rec?.data) throw new Error('Dataset rows unavailable')
+    return {
+      version: 2,
+      schema: 'AI60-FINAL',
+      exportedAt: new Date().toISOString(),
+      snapshotName: rec.name || datasetId,
+      meta: meta.value,
+      datasets: mapBackendDataToTables(rec.data),
+      fileNames: {},
+      specialRules: specialRules.value,
+      customConstraints: customConstraints.value,
+      seedMode: seedMode.value,
+      fixedSeed: fixedSeed.value,
+      solveStrategy: solveStrategy.value,
+      timeLimitSec: timeLimitSec.value,
+      cleansingLog: mapBackendCleansingLog(rec.cleansingLog, rec.createdAt),
+      scheduleResult: null,
+      splitBreaks: [],
+    }
+  }
+
   /**
    * Sync current cleaned 7-table workspace to Backend (`POST /api/datasets` or `PUT /api/datasets/:id`).
    */
-  async function syncDatasetToBackend({ name = '', autoCleanse = true } = {}) {
+  async function syncDatasetToBackend({ name = '', autoCleanse = true, forceCreate = false } = {}) {
     const auth = useAuth()
     if (!auth.isBackendSession) return null
     const files = serializeDatasetsToCsvMap(datasets.value)
@@ -441,7 +516,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       trimmedName || backendDatasetName.value || `${meta.value.institutionTh} (${meta.value.termTh})`
     const nameChanged = Boolean(trimmedName && trimmedName !== backendDatasetName.value)
 
-    if (backendDatasetId.value && backendDatasetVersion.value && !backendDatasetDirty.value && !nameChanged) {
+    if (
+      !forceCreate &&
+      backendDatasetId.value &&
+      backendDatasetVersion.value &&
+      !backendDatasetDirty.value &&
+      !nameChanged
+    ) {
       return {
         id: backendDatasetId.value,
         version: backendDatasetVersion.value,
@@ -449,7 +530,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
     }
 
-    if (backendDatasetId.value && backendDatasetVersion.value) {
+    if (!forceCreate && backendDatasetId.value && backendDatasetVersion.value) {
       try {
         const res = await updateDatasetOnBackend(backendDatasetId.value, {
           expectedVersion: backendDatasetVersion.value,
@@ -1134,6 +1215,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     loadSampleData,
     loadSampleFromBackend,
     saveDatasetLocal,
+    loadSavedDatasetLocal,
+    deleteSavedDatasetLocal,
+    exportSavedDatasetLocalPayload,
+    exportBackendDatasetPayload,
     syncDatasetToBackend,
     refreshBackendDatasetsList,
     loadBackendDatasetById,
