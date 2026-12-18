@@ -35,6 +35,11 @@ import {
   formatElapsedClock,
   localizeAgentTraceStep,
 } from '../lib/solverProgress'
+import {
+  analyzeScheduleFeasibility,
+  buildSchedulingErrorReport,
+  getRuleDisplayName,
+} from '../lib/scheduleDiagnostics'
 import { generateScheduleRequest, runLiveBackendBenchmark } from '../services/schedulerService'
 import { useAuth } from '../stores/auth'
 import { useWorkspaceStore } from '../stores/workspace'
@@ -54,6 +59,7 @@ const elapsedMs = ref(0)
 const queueInfo = ref(null)
 const runningBenchmark = ref(false)
 const errorMessage = ref('')
+const lastFailedResult = ref(null)
 const lastStageBeforeCancel = ref(null)
 
 const showAllHardRules = ref(false)
@@ -89,6 +95,55 @@ const activeStageIndex = computed(() => currentProgress.value?.stageIndex ?? 0)
 const localizedAgentTrace = computed(() =>
   (ws.scheduleResult?.agentTrace || []).map((step, idx) => localizeAgentTraceStep(step, idx)),
 )
+
+const livePrecheckIssues = computed(() => {
+  if (!ws.isReadyToGenerate) return []
+  return analyzeScheduleFeasibility({
+    datasets: ws.datasets,
+    specialRules: ws.specialRules,
+    customConstraints: ws.customConstraints,
+  })
+})
+
+const failedDiagnostics = computed(() => {
+  if (status.value !== 'failed') return []
+  return buildSchedulingErrorReport({
+    result: lastFailedResult.value,
+    audit: lastFailedResult.value?.audit || null,
+    errorMessage: errorMessage.value,
+    datasets: ws.datasets,
+    specialRules: lastFailedResult.value?.specialRules || ws.specialRules,
+    customConstraints: ws.customConstraints,
+  })
+})
+
+const postRunDiagnostics = computed(() => {
+  if (!showCompletedResult.value || !activeAudit.value) return []
+  const needsReport =
+    !activeAudit.value.passed ||
+    activeAudit.value.totalScheduled < activeAudit.value.totalRequired ||
+    ws.scheduleResult?.solverStatus === 'INFEASIBLE'
+  if (!needsReport) return []
+  return buildSchedulingErrorReport({
+    result: ws.scheduleResult,
+    audit: activeAudit.value,
+    datasets: ws.datasets,
+    specialRules: ws.scheduleResult?.specialRules || ws.specialRules,
+    customConstraints: ws.customConstraints,
+  })
+})
+
+function disableRule(ruleCode) {
+  if (ws.specialRules.includes(ruleCode)) {
+    ws.toggleSpecialRule(ruleCode)
+  }
+}
+
+async function disableRuleAndRetry(ruleCode) {
+  disableRule(ruleCode)
+  await nextTick()
+  await handleRunSolver()
+}
 
 const seedBadgeLabel = computed(() => {
   if (ws.seedMode === 'random') return tr('สุ่มทุกรอบ', 'Random')
@@ -169,6 +224,7 @@ async function handleRunSolver() {
   activeRunSeed.value = effectiveSeed
   activeRunRules.value = [...ws.specialRules]
   activityLog.value = []
+  lastFailedResult.value = null
   lastStageBeforeCancel.value = null
   queueInfo.value = null
   errorMessage.value = ''
@@ -207,9 +263,15 @@ async function handleRunSolver() {
         queueInfo.value = q
       },
     })
-    ws.setScheduleResult(result)
-    recordProgress(100, 'completed', 'Schedule completed')
-    status.value = 'succeeded'
+    if (!result?.entries?.length || result.solverStatus === 'INFEASIBLE') {
+      lastFailedResult.value = result
+      errorMessage.value = ''
+      status.value = 'failed'
+    } else {
+      ws.setScheduleResult(result)
+      recordProgress(100, 'completed', 'Schedule completed')
+      status.value = 'succeeded'
+    }
   } catch (err) {
     if (err?.name === 'AbortError') {
       lastStageBeforeCancel.value = currentProgress.value
@@ -444,6 +506,68 @@ async function handleRunBackendBenchmark() {
           <CustomConstraintsEditor />
         </div>
       </div>
+
+      <!-- Live Feasibility Pre-Check Alert (Immediate warning before clicking Run) -->
+      <section
+        v-if="livePrecheckIssues.length > 0 && status !== 'running'"
+        role="alert"
+        class="card mt-5 border-red-200 bg-red-50"
+      >
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600">
+              <AlertTriangle class="size-5" />
+            </div>
+            <div>
+              <h2 class="text-base font-bold text-red-800">
+                {{
+                  tr(
+                    `ตรวจพบ ${livePrecheckIssues.length} สาเหตุที่อาจทำให้จัดตารางไม่ได้`,
+                    `Detected ${livePrecheckIssues.length} conflict(s) that prevent a complete schedule`,
+                  )
+                }}
+              </h2>
+              <p class="mt-0.5 text-xs text-red-700">
+                {{
+                  tr(
+                    'เงื่อนไขที่เลือกอยู่ตอนนี้ขัดแย้งกับข้อมูลจริงหรือข้อจำกัดอื่น สามารถปรับแก้ตามคำแนะนำด้านล่างก่อนกดจัดตารางได้ทันที',
+                    'Your active rules conflict with current dataset capacity or permissions. Review the causes below before running.',
+                  )
+                }}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <ul class="mt-3.5 space-y-2.5">
+          <li
+            v-for="item in livePrecheckIssues"
+            :key="item.id"
+            class="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-white p-3 text-xs"
+          >
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="rounded-md bg-red-50 px-2 py-0.5 font-mono text-[11px] font-bold text-red-700 border border-red-200">
+                  {{ tr(getRuleDisplayName(item.rule).th, getRuleDisplayName(item.rule).en) }}
+                </span>
+                <p class="font-bold text-slate-900">{{ tr(item.titleTh, item.titleEn) }}</p>
+              </div>
+              <p class="text-slate-700">{{ tr(item.reasonTh, item.reasonEn) }}</p>
+              <p class="text-[11px] font-semibold text-primary-700">
+                {{ tr('วิธีแก้:', 'How to fix:') }} {{ tr(item.fixTh, item.fixEn) }}
+              </p>
+            </div>
+            <button
+              v-if="item.disableSpecialRule && ws.specialRules.includes(item.disableSpecialRule)"
+              type="button"
+              class="btn-ghost min-h-8 shrink-0 rounded-xl px-3 py-1 text-xs"
+              @click="disableRule(item.disableSpecialRule)"
+            >
+              {{ tr(`ปิดกฎ ${item.disableSpecialRule}`, `Disable Rule ${item.disableSpecialRule}`) }}
+            </button>
+          </li>
+        </ul>
+      </section>
 
       <!-- Unified AI Execution Command & Live Monitor -->
       <section ref="executionPanelRef" class="ai-console card mt-5 overflow-hidden !p-0">
@@ -886,25 +1010,28 @@ async function handleRunBackendBenchmark() {
         </div>
 
         <!-- ================================================================
-             STATE 3: FAILED — Clear Error & Recovery (NO stale export buttons)
+             STATE 3: FAILED / INFEASIBLE — Structured Cause & Recovery Report
              ================================================================ -->
         <div v-else-if="status === 'failed'" class="p-5 sm:p-6">
           <div class="rounded-2xl border border-red-200 bg-red-50 p-5">
             <div class="flex flex-wrap items-start justify-between gap-4">
               <div class="flex items-start gap-3">
-                <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-red-600 border border-red-200">
+                <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600">
                   <XCircle class="size-5" />
                 </div>
                 <div>
                   <h3 class="text-base font-bold text-red-800">
-                    {{ tr('จัดตารางเรียนไม่สำเร็จในรอบนี้', 'Timetable Generation Failed') }}
+                    {{
+                      lastFailedResult?.solverStatus === 'INFEASIBLE'
+                        ? tr('ไม่สามารถจัดตารางให้สอดคล้องกับทุกเงื่อนไขพร้อมกันได้', 'Cannot Generate Timetable Under Active Constraints')
+                        : tr('จัดตารางเรียนไม่สำเร็จในรอบนี้', 'Timetable Generation Failed')
+                    }}
                   </h3>
-                  <p class="mt-1 text-xs font-medium text-red-700">{{ errorMessage }}</p>
-                  <p class="mt-1.5 text-[11px] text-red-700">
+                  <p class="mt-1 text-xs text-red-700">
                     {{
                       tr(
-                        'คำแนะนำ: ลองปิดเงื่อนไขเสริมบางข้อที่ซ้อนทับกัน สุ่มค่า Seed ใหม่ หรือตรวจสอบข้อมูลห้องและครูในหน้าตรวจสอบข้อมูล',
-                        'Tip: Try toggling off restrictive optional rules, rolling a new Seed, or checking room/teacher limits in Validate.',
+                        `ตรวจพบสาเหตุทั้งหมด ${failedDiagnostics.length || 1} ข้อ — ดูรายละเอียดและแนวทางแก้ไขด้านล่าง`,
+                        `Found ${failedDiagnostics.length || 1} cause(s) — review the breakdown and suggested fixes below.`,
                       )
                     }}
                   </p>
@@ -916,6 +1043,41 @@ async function handleRunBackendBenchmark() {
                 <span>{{ tr('ลองจัดตารางใหม่', 'Retry Solver') }}</span>
               </button>
             </div>
+
+            <ul v-if="failedDiagnostics.length > 0" class="mt-4 space-y-2.5">
+              <li
+                v-for="item in failedDiagnostics"
+                :key="item.id"
+                class="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-white p-3.5 text-xs"
+              >
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 font-mono text-[11px] font-bold text-red-700">
+                      {{ tr(getRuleDisplayName(item.rule).th, getRuleDisplayName(item.rule).en) }}
+                    </span>
+                    <p class="font-bold text-slate-900">{{ tr(item.titleTh, item.titleEn) }}</p>
+                  </div>
+                  <p class="leading-relaxed text-slate-700">
+                    <strong>{{ tr('สาเหตุ:', 'Why:') }}</strong> {{ tr(item.reasonTh, item.reasonEn) }}
+                  </p>
+                  <p class="text-[11px] font-semibold text-primary-700">
+                    {{ tr('แนวทางแก้ไข:', 'Suggested fix:') }} {{ tr(item.fixTh, item.fixEn) }}
+                  </p>
+                </div>
+
+                <button
+                  v-if="item.disableSpecialRule && ws.specialRules.includes(item.disableSpecialRule)"
+                  type="button"
+                  class="btn min-h-9 shrink-0 rounded-xl px-3.5 py-1.5 text-xs"
+                  @click="disableRuleAndRetry(item.disableSpecialRule)"
+                >
+                  {{ tr(`ปิดกฎ ${item.disableSpecialRule} แล้วลองใหม่`, `Disable Rule ${item.disableSpecialRule} & Retry`) }}
+                </button>
+              </li>
+            </ul>
+            <p v-else-if="errorMessage" class="mt-3 rounded-xl border border-red-200 bg-white p-3 text-xs font-medium text-red-700">
+              {{ errorMessage }}
+            </p>
           </div>
         </div>
 
@@ -1000,6 +1162,45 @@ async function handleRunBackendBenchmark() {
                 {{ activeAudit.kpi.maxTeacherWeekly }}<span class="text-sm font-semibold text-slate-400">/26</span>
               </p>
             </div>
+          </div>
+
+          <!-- Detailed Cause & Fix Diagnostics when Partial or Conflicts Exist -->
+          <div
+            v-if="postRunDiagnostics.length > 0"
+            class="rounded-2xl border border-red-200 bg-red-50 p-4"
+          >
+            <div class="flex items-center gap-2 text-sm font-bold text-red-800">
+              <AlertTriangle class="size-4 shrink-0" />
+              <span>{{ tr('สาเหตุที่จัดตารางได้ไม่สมบูรณ์และวิธีแก้ไขแนะนำ', 'Why the Schedule Has Unplaced Periods / Conflicts') }}</span>
+            </div>
+            <ul class="mt-3 space-y-2">
+              <li
+                v-for="item in postRunDiagnostics"
+                :key="item.id"
+                class="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-white p-3 text-xs"
+              >
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 font-mono text-[11px] font-bold text-red-700">
+                      {{ tr(getRuleDisplayName(item.rule).th, getRuleDisplayName(item.rule).en) }}
+                    </span>
+                    <p class="font-bold text-slate-900">{{ tr(item.titleTh, item.titleEn) }}</p>
+                  </div>
+                  <p class="text-slate-700">{{ tr(item.reasonTh, item.reasonEn) }}</p>
+                  <p class="text-[11px] font-semibold text-primary-700">
+                    {{ tr('แนวทางแก้ไข:', 'Suggested fix:') }} {{ tr(item.fixTh, item.fixEn) }}
+                  </p>
+                </div>
+                <button
+                  v-if="item.disableSpecialRule && ws.specialRules.includes(item.disableSpecialRule)"
+                  type="button"
+                  class="btn min-h-8 shrink-0 rounded-xl px-3 py-1 text-xs"
+                  @click="disableRuleAndRetry(item.disableSpecialRule)"
+                >
+                  {{ tr(`ปิดกฎ ${item.disableSpecialRule} แล้วลองใหม่`, `Disable Rule ${item.disableSpecialRule} & Retry`) }}
+                </button>
+              </li>
+            </ul>
           </div>
 
           <!-- Unscheduled Items Report if any -->
@@ -1321,30 +1522,32 @@ async function handleRunBackendBenchmark() {
   }
 }
 
-:global(:root[data-theme="dark"]) .ai-live-dot {
-  background-color: #34d399;
-  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
-}
-
-:global(:root[data-theme="dark"]) .ai-step-done {
-  background-color: #162622;
-}
-
-:global(:root[data-theme="dark"]) .ai-step-active {
-  background-color: rgba(16, 185, 129, 0.16);
-  border-color: #34d399;
-}
-
-:global(:root[data-theme="dark"]) .ai-timer-pill {
-  background-color: #13201d;
-  border-color: rgba(52, 211, 153, 0.35);
-  color: #e2e8f0;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ai-live-dot,
   .ai-icon-pulse {
     animation: none;
   }
+}
+</style>
+
+<style>
+:root[data-theme="dark"] .ai-live-dot {
+  background-color: #34d399;
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
+}
+
+:root[data-theme="dark"] .ai-step-done {
+  background-color: #162622;
+}
+
+:root[data-theme="dark"] .ai-step-active {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: #34d399;
+}
+
+:root[data-theme="dark"] .ai-timer-pill {
+  background-color: #13201d;
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #e2e8f0;
 }
 </style>

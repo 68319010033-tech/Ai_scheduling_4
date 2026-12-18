@@ -4,7 +4,12 @@ import { AlertCircle, CheckCircle2, Columns2, Lock, Move, Scissors, X } from 'lu
 import { isDark, tr } from '../lib/preferences'
 import { DAY_LABELS } from '../lib/schemas'
 import { evaluateBlockMoveTarget } from '../lib/mockSolver'
-import { buildGridMatrix, getLessonChipVars } from '../lib/timetableFormat'
+import {
+  buildGridMatrix,
+  getLessonChipVars,
+  getSpecialEmptyCellBadge,
+  matchesSpecialRuleFilter,
+} from '../lib/timetableFormat'
 import { useWorkspaceStore } from '../stores/workspace'
 
 const HOLD_DELAY_MS = 350
@@ -152,7 +157,33 @@ function matchesFilter(entry) {
   if (props.activeFilter === 'afternoon') return entry.period >= 6
   if (props.activeFilter === 'special') return entry.subject_id === 'HR01' || entry.subject_id === 'ACT01'
   if (props.activeFilter === 'moved') return Boolean(entry.manuallyMoved)
+  if (String(props.activeFilter).startsWith('rule_')) {
+    return matchesSpecialRuleFilter(entry, props.activeFilter, {
+      datasets: ws.datasets,
+      customConstraints: ws.customConstraints,
+    })
+  }
   return true
+}
+
+function getEmptyRuleBadge(row, cell) {
+  if (cell.entry || props.capturingPng || isMoving.value) return null
+  return getSpecialEmptyCellBadge(row.day, cell.period, {
+    activeFilter: props.activeFilter,
+    mode: props.mode,
+    entity: props.entity,
+    datasets: ws.datasets,
+    customConstraints: ws.customConstraints,
+  })
+}
+
+function isSpecialRuleMatchedCell(cell) {
+  return Boolean(
+    cell.entry &&
+      !props.capturingPng &&
+      String(props.activeFilter).startsWith('rule_') &&
+      matchesFilter(cell.entry),
+  )
 }
 
 function showFeedback(th, en) {
@@ -721,6 +752,8 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
                     : '',
                   toolMode === 'merge' && cell.entry && !cell.canMerge ? 'opacity-50' : '',
                   cell.entry && !matchesFilter(cell.entry) ? 'opacity-25' : '',
+                  isSpecialRuleMatchedCell(cell) ? 'slot-special-highlight' : '',
+                  getEmptyRuleBadge(row, cell) ? 'slot-special-empty' : '',
                   pressingKey === `${row.day}:${cell.period}` ? 'cell-pressing' : '',
                   isOriginCell(cell) ? 'opacity-45 !outline !outline-2 !-outline-offset-2 !outline-dashed !outline-slate-600' : '',
                   isValidEmptyTarget(row, cell) && !isHoveredPreviewCell(row, cell)
@@ -875,6 +908,17 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
                     </span>
                   </div>
                   <span
+                    v-else-if="getEmptyRuleBadge(row, cell)"
+                    class="inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-[10px] font-bold leading-tight"
+                    :class="
+                      getEmptyRuleBadge(row, cell).tone === 'emerald'
+                        ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
+                        : 'border-amber-300 bg-amber-50 text-amber-800'
+                    "
+                  >
+                    {{ tr(getEmptyRuleBadge(row, cell).th, getEmptyRuleBadge(row, cell).en) }}
+                  </span>
+                  <span
                     v-else-if="cell.period === 5"
                     class="text-xs font-bold text-slate-700"
                   >
@@ -958,15 +1002,6 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
   border-radius: 0;
 }
 
-:global(:root[data-theme="dark"]) .timetable-square-wrap {
-  border-color: #64748b;
-}
-
-:global(:root[data-theme="dark"]) .timetable-square-table th,
-:global(:root[data-theme="dark"]) .timetable-square-table td {
-  border-color: #475569;
-}
-
 .colorful-cell {
   background-color: var(--lesson-fill);
   color: var(--lesson-ink);
@@ -980,6 +1015,15 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
 .timetable-cell:focus-visible {
   outline: 2px solid #334155;
   outline-offset: -2px;
+}
+
+.slot-special-highlight {
+  box-shadow: inset 0 0 0 2.5px #047857;
+}
+
+.slot-special-empty {
+  background-color: #ecfdf5 !important;
+  box-shadow: inset 0 0 0 2px #10b981;
 }
 
 .slot-valid-empty {
@@ -1001,23 +1045,43 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
   background-color: #fecaca !important;
   box-shadow: inset 0 0 0 2.5px #dc2626;
 }
+</style>
 
-:global(:root[data-theme="dark"]) .slot-valid-empty {
+<style>
+:root[data-theme="dark"] .timetable-square-wrap {
+  border-color: #64748b;
+}
+
+:root[data-theme="dark"] .timetable-square-table th,
+:root[data-theme="dark"] .timetable-square-table td {
+  border-color: #475569;
+}
+
+:root[data-theme="dark"] .slot-special-highlight {
+  box-shadow: inset 0 0 0 2.5px #34d399;
+}
+
+:root[data-theme="dark"] .slot-special-empty {
+  background-color: rgba(16, 185, 129, 0.18) !important;
+  box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.7);
+}
+
+:root[data-theme="dark"] .slot-valid-empty {
   background-color: rgba(16, 185, 129, 0.32) !important;
   box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.8);
 }
 
-:global(:root[data-theme="dark"]) .slot-valid-hover {
+:root[data-theme="dark"] .slot-valid-hover {
   background-color: rgba(16, 185, 129, 0.5) !important;
   box-shadow: inset 0 0 0 2.5px #34d399;
 }
 
-:global(:root[data-theme="dark"]) .slot-blocked-empty {
+:root[data-theme="dark"] .slot-blocked-empty {
   background-color: rgba(239, 68, 68, 0.24) !important;
   box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.7);
 }
 
-:global(:root[data-theme="dark"]) .slot-blocked-hover {
+:root[data-theme="dark"] .slot-blocked-hover {
   background-color: rgba(239, 68, 68, 0.4) !important;
   box-shadow: inset 0 0 0 2.5px #f87171;
 }

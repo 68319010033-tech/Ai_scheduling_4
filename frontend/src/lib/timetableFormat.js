@@ -453,3 +453,195 @@ export function parseImageDataUrl(dataUrl) {
   }
   return { ext, base64, bytes }
 }
+
+export const SPECIAL_RULE_FILTER_META = {
+  A: {
+    key: 'rule_A',
+    code: 'A',
+    labelTh: 'A: ห้องตรงประเภท',
+    labelEn: 'A: Room Type',
+    hintTh: 'กำลังเน้นรายวิชาที่จัดห้องตรงประเภทตามกฎ A (วิชาปฏิบัติใช้ห้อง Lab • วิชาทฤษฎีใช้ห้อง Theory ยกเว้น HR01/ACT01)',
+    hintEn: 'Highlighting subjects matched by Rule A (Practical → Lab, Theory-only → Theory, excl. HR01/ACT01).',
+  },
+  B: {
+    key: 'rule_B',
+    code: 'B',
+    labelTh: 'B: พักประชุมหัวหน้า (อ.8)',
+    labelEn: 'B: Leader Tue P8',
+    hintTh: 'กำลังเน้นครูตำแหน่งหัวหน้าแผนก (Leader) และช่องวันอังคาร คาบ 8 (15:00–16:00) ที่เว้นว่างไว้สำหรับประชุมตามกฎ B',
+    hintEn: 'Highlighting Department Leaders and Tuesday Period 8 (15:00–16:00) kept free for meetings under Rule B.',
+  },
+  C: {
+    key: 'rule_C',
+    code: 'C',
+    labelTh: 'C: โฮมรูมที่ปรึกษา (HR01)',
+    labelEn: 'C: Advisor HR01',
+    hintTh: 'กำลังเน้นคาบโฮมรูม (HR01) ที่สอนโดยครูที่ปรึกษาประจำกลุ่มตามกฎ C',
+    hintEn: 'Highlighting Homeroom (HR01) sessions taught by each group advisor under Rule C.',
+  },
+  D: {
+    key: 'rule_D',
+    code: 'D',
+    labelTh: 'D: กิจกรรมพร้อมกัน (พ.8–9)',
+    labelEn: 'D: ACT01 Wed P8–9',
+    hintTh: 'กำลังเน้นกิจกรรมพัฒนาผู้เรียน (ACT01) วันพุธ คาบ 8–9 ที่จัดพร้อมกันทุกกลุ่มตามกฎ D',
+    hintEn: 'Highlighting concurrent Student Activity (ACT01) sessions on Wednesday Periods 8–9 under Rule D.',
+  },
+  E: {
+    key: 'rule_E',
+    code: 'E',
+    labelTh: 'E: ปฏิบัติแบบบล็อก',
+    labelEn: 'E: Lab Blocks',
+    hintTh: 'กำลังเน้นรายวิชาที่มีคาบปฏิบัติ (practice > 0 ยกเว้น ACT01) ที่จัดเป็นบล็อกคาบติดกันไม่ข้ามพักเที่ยงตามกฎ E',
+    hintEn: 'Highlighting practical subjects (practice > 0, excl. ACT01) packed into contiguous non-lunch blocks under Rule E.',
+  },
+  CUSTOM: {
+    key: 'rule_custom',
+    code: 'CUSTOM',
+    labelTh: 'เงื่อนไขกำหนดเอง',
+    labelEn: 'Custom Rules',
+    hintTh: 'กำลังเน้นคาบตรึงและช่องงดจัดสอนตามเงื่อนไขกำหนดเองที่เปิดใช้งาน',
+    hintEn: 'Highlighting pinned slots and unavailability blocks from active custom constraints.',
+  },
+}
+
+/**
+ * Evaluate whether a lesson entry matches a special-rule highlight filter (`rule_A`..`rule_E`, `rule_custom`).
+ */
+export function matchesSpecialRuleFilter(entry, filterKey, { datasets = {}, customConstraints = [] } = {}) {
+  if (!entry || !filterKey || !String(filterKey).startsWith('rule_')) return true
+
+  const sid = String(entry.subject_id || '').trim()
+  const gid = String(entry.group_id || '').trim()
+  const tid = String(entry.teacher_id || '').trim()
+  const rid = String(entry.room_id || '').trim()
+
+  const subj = (datasets.subject || []).find((s) => String(s.subject_id || '').trim() === sid)
+  const teacher = (datasets.teacher || []).find((t) => String(t.teacher_id || '').trim() === tid)
+  const room = (datasets.room || []).find((r) => String(r.room_id || '').trim() === rid)
+  const group = (datasets.student_group || []).find((g) => String(g.group_id || '').trim() === gid)
+
+  if (filterKey === 'rule_A') {
+    if (sid === 'HR01' || sid === 'ACT01') return false
+    const hasPractice = subj ? Number(subj.practice) > 0 : entry.sessionType === 'Practice'
+    const roomType = String(room?.room_type || entry.room_type || '').trim()
+    if (!roomType) return true
+    return hasPractice ? roomType === 'Lab' : roomType === 'Theory'
+  }
+
+  if (filterKey === 'rule_B') {
+    const role = String(teacher?.role || '').trim()
+    return role === 'Leader' || (entry.day === 'Tue' && Number(entry.period) === 8)
+  }
+
+  if (filterKey === 'rule_C') {
+    if (sid !== 'HR01') return false
+    const advisor = String(group?.advisor || '').trim()
+    return !advisor || tid === advisor
+  }
+
+  if (filterKey === 'rule_D') {
+    return sid === 'ACT01'
+  }
+
+  if (filterKey === 'rule_E') {
+    if (sid === 'ACT01') return false
+    return subj ? Number(subj.practice) > 0 : entry.sessionType === 'Practice'
+  }
+
+  if (filterKey === 'rule_custom') {
+    const enabled = (customConstraints || []).filter((c) => c?.enabled)
+    return enabled.some((c) => {
+      if (c.type === 'group_pin_slot') {
+        return (
+          String(c.targetId || '').trim() === gid &&
+          String(c.subjectId || '').trim() === sid &&
+          String(c.day || '').trim() === entry.day &&
+          Number(c.period) === Number(entry.period)
+        )
+      }
+      if (c.type === 'max_periods_per_day') {
+        return String(c.targetId || '').trim() === gid
+      }
+      if (c.type === 'teacher_unavailable') {
+        return String(c.targetId || '').trim() === tid
+      }
+      if (c.type === 'room_unavailable') {
+        return String(c.targetId || '').trim() === rid
+      }
+      return false
+    })
+  }
+
+  return true
+}
+
+/**
+ * Optional visual badge rendered inside an EMPTY slot when filtering by Rule B or Custom Constraints.
+ */
+export function getSpecialEmptyCellBadge(
+  day,
+  period,
+  { activeFilter, mode, entity, datasets = {}, customConstraints = [] } = {},
+) {
+  if (!activeFilter || !String(activeFilter).startsWith('rule_') || Number(period) === 5) return null
+
+  if (activeFilter === 'rule_B' && day === 'Tue' && Number(period) === 8) {
+    if (mode === 'teacher') {
+      const teacher = (datasets.teacher || []).find(
+        (t) => String(t.teacher_id || '').trim() === String(entity?.id || '').trim(),
+      )
+      if (String(teacher?.role || '').trim() === 'Leader') {
+        return {
+          tone: 'emerald',
+          th: 'ประชุมหัวหน้า (กฎ B)',
+          en: 'Leader Mtg (B)',
+        }
+      }
+      return null
+    }
+    return {
+      tone: 'amber',
+      th: 'เวลาประชุมหัวหน้า (B)',
+      en: 'Leader Mtg Slot (B)',
+    }
+  }
+
+  if (activeFilter === 'rule_custom' && entity?.id) {
+    const enabled = (customConstraints || []).filter((c) => c?.enabled)
+    if (mode === 'teacher') {
+      const blocked = enabled.some(
+        (c) =>
+          c.type === 'teacher_unavailable' &&
+          String(c.targetId || '').trim() === String(entity.id).trim() &&
+          String(c.day || '').trim() === day &&
+          (!String(c.period || '').trim() || Number(c.period) === Number(period)),
+      )
+      if (blocked) {
+        return {
+          tone: 'amber',
+          th: 'ครูไม่ว่าง (กำหนดเอง)',
+          en: 'Teacher Unavailable',
+        }
+      }
+    }
+    if (mode === 'room') {
+      const blocked = enabled.some(
+        (c) =>
+          c.type === 'room_unavailable' &&
+          String(c.targetId || '').trim() === String(entity.id).trim() &&
+          String(c.day || '').trim() === day &&
+          (!String(c.period || '').trim() || Number(c.period) === Number(period)),
+      )
+      if (blocked) {
+        return {
+          tone: 'amber',
+          th: 'งดใช้ห้อง (กำหนดเอง)',
+          en: 'Room Unavailable',
+        }
+      }
+    }
+  }
+
+  return null
+}
