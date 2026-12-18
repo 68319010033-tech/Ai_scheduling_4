@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { applyIssueFix, executeSafeAutoFixAll } from '../lib/autoCorrect.js'
 import { mapBackendCleansingLog } from '../lib/cleaningPreview.js'
@@ -26,6 +26,7 @@ import {
 import { useAuth } from './auth.js'
 
 const SCHEDULE_SESSION_KEY = 'ai60-active-result'
+const WORKSPACE_SESSION_KEY = 'ai60-active-workspace'
 const SAVED_SCHEDULES_KEY = 'ai60-saved-results'
 const SAVED_DATASETS_KEY = 'ai60-saved-datasets'
 const SPLIT_BREAKS_KEY = 'ai60-split-breaks'
@@ -60,6 +61,38 @@ function writeSessionSchedule(value) {
     else sessionStorage.removeItem(SCHEDULE_SESSION_KEY)
   } catch {
     /* ignore */
+  }
+}
+
+function readSessionWorkspace() {
+  try {
+    const raw = sessionStorage.getItem(WORKSPACE_SESSION_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || !parsed.datasets) return null
+    const restored = createEmptyDatasets()
+    for (const key of DATASET_ORDER) {
+      if (Array.isArray(parsed.datasets[key])) {
+        restored[key] = parsed.datasets[key]
+      }
+    }
+    return { ...parsed, datasets: restored }
+  } catch {
+    return null
+  }
+}
+
+function writeSessionWorkspace(payload) {
+  try {
+    const hasAnyRows =
+      payload?.datasets && DATASET_ORDER.some((key) => (payload.datasets[key]?.length || 0) > 0)
+    if (hasAnyRows) {
+      sessionStorage.setItem(WORKSPACE_SESSION_KEY, JSON.stringify(payload))
+    } else {
+      sessionStorage.removeItem(WORKSPACE_SESSION_KEY)
+    }
+  } catch {
+    /* ignore quota errors */
   }
 }
 
@@ -226,9 +259,19 @@ export function mapBackendAssignmentsToEntries(assignments = []) {
 }
 
 export const useWorkspaceStore = defineStore('workspace', () => {
-  const datasets = ref(createEmptyDatasets())
-  const fileNames = ref({})
-  const datasetFormat = ref('')
+  const sessionSnap = readSessionWorkspace()
+  const initialDatasets = sessionSnap?.datasets || createEmptyDatasets()
+  const hasRestoredCoreTables =
+    initialDatasets.student_group.length > 0 &&
+    initialDatasets.teacher.length > 0 &&
+    initialDatasets.room.length > 0 &&
+    initialDatasets.timeslot.length > 0
+
+  const datasets = ref(initialDatasets)
+  const fileNames = ref(
+    sessionSnap?.fileNames && typeof sessionSnap.fileNames === 'object' ? { ...sessionSnap.fileNames } : {},
+  )
+  const datasetFormat = ref(String(sessionSnap?.datasetFormat || ''))
 
   const meta = ref({
     institutionTh: 'วิทยาลัยเทคโนโลยีศูนย์ภูมิภาค',
@@ -246,28 +289,69 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   // Backend integration sync state
-  const backendDatasetId = ref(null)
-  const backendDatasetVersion = ref(null)
-  const backendDatasetName = ref('')
-  const backendDatasetDirty = ref(false)
+  const backendDatasetId = ref(sessionSnap?.backendDatasetId ?? null)
+  const backendDatasetVersion = ref(sessionSnap?.backendDatasetVersion ?? null)
+  const backendDatasetName = ref(String(sessionSnap?.backendDatasetName || ''))
+  const backendDatasetDirty = ref(Boolean(sessionSnap?.backendDatasetDirty))
   const backendDatasetsList = ref([])
 
   // Solve options
-  const specialRules = ref(['A', 'D'])
-  const customConstraints = ref([])
+  const specialRules = ref(
+    Array.isArray(sessionSnap?.specialRules) ? [...sessionSnap.specialRules] : ['A', 'D'],
+  )
+  const customConstraints = ref(
+    Array.isArray(sessionSnap?.customConstraints) ? sessionSnap.customConstraints.map((c) => ({ ...c })) : [],
+  )
   const seedMode = ref('fixed') // 'fixed' | 'random'
   const fixedSeed = ref(42)
   const solveStrategy = ref('agentic') // 'agentic' | 'cpsat' | 'greedy'
   const timeLimitSec = ref(20)
 
   const undoStack = ref([])
-  const cleansingLog = ref([])
+  const cleansingLog = ref(Array.isArray(sessionSnap?.cleansingLog) ? [...sessionSnap.cleansingLog] : [])
 
-  const scheduleResult = ref(readSessionSchedule())
+  // Only restore a cached schedule when its matching core tables are also present in session
+  const restoredSchedule = hasRestoredCoreTables ? readSessionSchedule() : null
+  if (!hasRestoredCoreTables) {
+    writeSessionSchedule(null)
+  }
+  const scheduleResult = ref(restoredSchedule)
   const scheduleUndoStack = ref([])
   const savedSchedules = ref(readSavedSchedules())
   const savedDatasetsLocal = ref(readSavedDatasetsLocal())
-  const splitBreaks = ref(readSplitBreaks())
+  const splitBreaks = ref(hasRestoredCoreTables ? readSplitBreaks() : [])
+
+  function persistSessionWorkspace() {
+    writeSessionWorkspace({
+      datasets: datasets.value,
+      fileNames: fileNames.value,
+      datasetFormat: datasetFormat.value,
+      backendDatasetId: backendDatasetId.value,
+      backendDatasetVersion: backendDatasetVersion.value,
+      backendDatasetName: backendDatasetName.value,
+      backendDatasetDirty: backendDatasetDirty.value,
+      specialRules: specialRules.value,
+      customConstraints: customConstraints.value,
+      cleansingLog: cleansingLog.value,
+    })
+  }
+
+  watch(
+    [
+      datasets,
+      fileNames,
+      datasetFormat,
+      backendDatasetId,
+      backendDatasetVersion,
+      backendDatasetName,
+      backendDatasetDirty,
+      specialRules,
+      customConstraints,
+      cleansingLog,
+    ],
+    persistSessionWorkspace,
+    { deep: true },
+  )
 
   const datasetCounts = computed(() => {
     const counts = {}
@@ -289,7 +373,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     () => isAllDatasetsLoaded.value && validationReport.value.totalCount === 0,
   )
 
-  const hasSchedule = computed(() => Boolean(scheduleResult.value?.entries?.length))
+  const hasSchedule = computed(
+    () => Boolean(scheduleResult.value?.entries?.length) && loadedDatasetCount.value > 0,
+  )
 
   const liveAudit = computed(() => {
     if (!scheduleResult.value?.entries) return null
