@@ -19,7 +19,7 @@ defineProps({
   <div
     class="inline-flex items-center gap-2"
     :class="{
-      'rounded-xl border border-white/15 bg-emerald-950/60 p-1.5 backdrop-blur-md shadow-lg': variant === 'floating',
+      'rounded-xl border border-white/15 bg-emerald-950/80 p-1.5 backdrop-blur-md shadow-lg': variant === 'floating',
       'w-full justify-between rounded-xl border border-white/15 bg-white/10 p-1.5': variant === 'sidebar',
     }"
   >
@@ -40,7 +40,7 @@ defineProps({
           lang === 'th'
             ? variant === 'surface'
               ? 'bg-primary-700 text-white shadow-xs'
-              : 'bg-emerald-200 text-emerald-950 font-bold'
+              : 'bg-emerald-200 text-green-950 font-bold'
             : variant === 'surface'
               ? 'text-slate-600 hover:text-slate-900'
               : 'text-emerald-100/80 hover:text-white',
@@ -58,7 +58,7 @@ defineProps({
           lang === 'en'
             ? variant === 'surface'
               ? 'bg-primary-700 text-white shadow-xs'
-              : 'bg-emerald-200 text-emerald-950 font-bold'
+              : 'bg-emerald-200 text-green-950 font-bold'
             : variant === 'surface'
               ? 'text-slate-600 hover:text-slate-900'
               : 'text-emerald-100/80 hover:text-white',
