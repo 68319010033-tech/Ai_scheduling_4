@@ -41,7 +41,11 @@ function applyToCopy(next, issue) {
     }
   }
 
-  if (issue.fixType === 'trim' && issue.suggestedValue !== null && issue.suggestedValue !== undefined) {
+  if (
+    (issue.fixType === 'trim' || issue.fixType === 'replace') &&
+    issue.suggestedValue !== null &&
+    issue.suggestedValue !== undefined
+  ) {
     const before = String(tableRows[issue.row][issue.field] ?? '')
     const after = String(issue.suggestedValue)
     tableRows[issue.row][issue.field] = after
@@ -74,12 +78,14 @@ export function executeSafeAutoFixAll(datasets, limit = Infinity) {
   const { autoIssues } = validateDatasets(working)
   // Validation already compares trimmed rows. Process the entire report once
   // so preview and commit use the same row numbers even for large batches.
-  const trims = autoIssues.filter((issue) => issue.fixType === 'trim')
+  const cellFixes = autoIssues.filter(
+    (issue) => issue.fixType === 'trim' || issue.fixType === 'replace',
+  )
   const deletions = autoIssues
     .filter((issue) => issue.fixType === 'delete_row')
     .sort((a, b) => b.row - a.row)
   const logs = []
-  for (const issue of [...trims, ...deletions]) {
+  for (const issue of [...cellFixes, ...deletions]) {
     if (logs.length >= limit) break
     const { logEntry } = applyToCopy(working, issue)
     if (logEntry) logs.push(logEntry)

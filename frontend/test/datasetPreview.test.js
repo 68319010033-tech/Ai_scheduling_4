@@ -113,3 +113,47 @@ test('reject missing or header-only tables before the workspace is replaced', ()
   assert.throws(() => parseUploadBundle({ ...files, subject: undefined }), /subject.csv/)
   assert.throws(() => parseUploadBundle({ ...files, room: files.teacher }), /room.csv/)
 })
+
+test('standard enum casing defects (role, room_type, day) auto-fix cleanly while unknown values remain manual', () => {
+  const data = {
+    teacher: [
+      { teacher_id: 'T1', teacher_name: 'A', role: 'leader' },
+      { teacher_id: 'T2', teacher_name: 'B', role: 'TEACHER ' },
+      { teacher_id: 'T3', teacher_name: 'C', role: 'Admin' },
+    ],
+    room: [
+      { room_id: 'R1', room_name: 'Lab 1', room_type: 'LAB ', capacity: '30' },
+      { room_id: 'R2', room_name: 'Room 2', room_type: 'theory', capacity: '35' },
+      { room_id: 'R3', room_name: 'Room 3', room_type: 'Gym', capacity: '40' },
+    ],
+    timeslot: [
+      { timeslot_id: 'TS1', day: 'mon', period: '1', start: '08:00', end: '09:00' },
+      { timeslot_id: 'TS2', day: 'FRI ', period: '2', start: '09:00', end: '10:00' },
+    ],
+  }
+
+  const report = validateDatasets(data)
+  assert.equal(report.autoCount, 6)
+  assert.ok(report.autoIssues.every((i) => i.code === 'NORMALIZE_ENUM_CASE'))
+  // Unknown values 'Admin' and 'Gym' stay strictly manual!
+  assert.equal(report.manualCount, 2)
+  assert.ok(report.manualIssues.some((i) => i.currentValue === 'Admin'))
+  assert.ok(report.manualIssues.some((i) => i.currentValue === 'Gym'))
+
+  const fixed = executeSafeAutoFixAll(data)
+  assert.equal(fixed.fixedCount, 6)
+  assert.equal(fixed.datasets.teacher[0].role, 'Leader')
+  assert.equal(fixed.datasets.teacher[1].role, 'Teacher')
+  assert.equal(fixed.datasets.teacher[2].role, 'Admin')
+  assert.equal(fixed.datasets.room[0].room_type, 'Lab')
+  assert.equal(fixed.datasets.room[1].room_type, 'Theory')
+  assert.equal(fixed.datasets.timeslot[0].day, 'Mon')
+  assert.equal(fixed.datasets.timeslot[1].day, 'Fri')
+
+  const afterReport = validateDatasets(fixed.datasets)
+  assert.equal(afterReport.autoCount, 0)
+  assert.equal(afterReport.manualCount, 2)
+
+  const logDesc = describeChange(fixed.logs[1])
+  assert.match(logDesc.method, /ตัดช่องว่างและปรับตัวพิมพ์/)
+})

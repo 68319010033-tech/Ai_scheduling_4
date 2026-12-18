@@ -1,5 +1,35 @@
 import { DATASET_ORDER, DATASET_SCHEMAS, DAY_ORDER } from './schemas.js'
 
+const CANONICAL_ENUMS = {
+  teacher: {
+    role: {
+      teacher: 'Teacher',
+      leader: 'Leader',
+    },
+  },
+  room: {
+    room_type: {
+      theory: 'Theory',
+      lab: 'Lab',
+    },
+  },
+  timeslot: {
+    day: {
+      mon: 'Mon',
+      tue: 'Tue',
+      wed: 'Wed',
+      thu: 'Thu',
+      fri: 'Fri',
+    },
+  },
+}
+
+function getCanonicalEnumValue(table, field, trimmedValue) {
+  const map = CANONICAL_ENUMS[table]?.[field]
+  if (!map || !trimmedValue) return null
+  return map[trimmedValue.toLowerCase()] || null
+}
+
 function isCompletelyBlankRow(row, columns) {
   return columns.every((col) => String(row?.[col] ?? '').trim() === '')
 }
@@ -190,13 +220,36 @@ export function validateDatasets(datasets) {
         return
       }
 
-      // 1b. Leading/trailing whitespace in any cell -> safely auto-fixable
+      // 1b. Leading/trailing whitespace & standard enum casing -> safely auto-fixable
       const trimmedRow = {}
       for (const col of schema.columns) {
         const rawVal = String(row?.[col] ?? '')
         const cleanVal = rawVal.trim()
-        trimmedRow[col] = cleanVal
-        if (rawVal !== cleanVal) {
+        const canonicalEnum = getCanonicalEnumValue(key, col, cleanVal)
+        const needsTrim = rawVal !== cleanVal
+        const needsCaseFix = Boolean(canonicalEnum && canonicalEnum !== cleanVal)
+        trimmedRow[col] = canonicalEnum || cleanVal
+
+        if (needsCaseFix) {
+          push(
+            makeIssue({
+              table: key,
+              row: rowIndex,
+              field: col,
+              currentValue: rawVal,
+              code: 'NORMALIZE_ENUM_CASE',
+              category: 'auto',
+              fixType: 'replace',
+              suggestedValue: canonicalEnum,
+              messageTh: needsTrim
+                ? `ตัดช่องว่างและปรับตัวพิมพ์ใหญ่–เล็กให้ตรงมาตรฐาน (${canonicalEnum})`
+                : `ปรับตัวพิมพ์ใหญ่–เล็กให้ตรงมาตรฐาน (${canonicalEnum})`,
+              messageEn: needsTrim
+                ? `Trim spaces and normalize standard casing to "${canonicalEnum}".`
+                : `Normalize standard casing to "${canonicalEnum}".`,
+            }),
+          )
+        } else if (needsTrim) {
           push(
             makeIssue({
               table: key,
