@@ -1,24 +1,40 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertTriangle,
   ArrowRight,
   Bot,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Clock,
+  Cpu,
+  Database,
   Dices,
+  Download,
+  FileSpreadsheet,
   GitCompareArrows,
   Loader2,
   Play,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
   XCircle,
 } from 'lucide-vue-next'
 import CustomConstraintsEditor from '../components/CustomConstraintsEditor.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
-import { tr } from '../lib/preferences'
+import { lang, tr } from '../lib/preferences'
 import { HARD_CONSTRAINTS_META, SPECIAL_CONSTRAINTS_META } from '../lib/schemas'
+import {
+  AI_PIPELINE_STAGES,
+  computeDatasetMetrics,
+  describeProgressEvent,
+  formatDurationLabel,
+  formatElapsedClock,
+  localizeAgentTraceStep,
+} from '../lib/solverProgress'
 import { generateScheduleRequest, runLiveBackendBenchmark } from '../services/schedulerService'
 import { useAuth } from '../stores/auth'
 import { useWorkspaceStore } from '../stores/workspace'
@@ -29,18 +45,104 @@ const ws = useWorkspaceStore()
 
 const status = ref('idle') // 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 const progressPct = ref(0)
-const progressLabel = ref('')
+const currentPhase = ref('sync')
+const currentProgress = ref(null)
+const activityLog = ref([])
+const activeRunSeed = ref(null)
+const activeRunRules = ref([])
+const elapsedMs = ref(0)
 const queueInfo = ref(null)
 const runningBenchmark = ref(false)
 const errorMessage = ref('')
+const lastStageBeforeCancel = ref(null)
+
 const showAllHardRules = ref(false)
 const showCustomEditor = ref(false)
+const showSeedSettings = ref(false)
+const executionPanelRef = ref(null)
 const modalRef = ref(null)
 
 let abortController = null
+let elapsedTimer = null
+let runStartedAt = 0
 
 const activeAudit = computed(() => ws.liveAudit || ws.scheduleResult?.audit || null)
 const baseline = computed(() => ws.scheduleResult?.baselineBenchmark || null)
+
+/**
+ * Only show completed result KPIs, Export/Timetable CTAs, and audit panels
+ * when the current run is NOT running, cancelled, or failed.
+ */
+const showCompletedResult = computed(
+  () =>
+    ws.hasSchedule &&
+    Boolean(activeAudit.value) &&
+    (status.value === 'succeeded' || status.value === 'idle'),
+)
+
+const datasetMetrics = computed(() =>
+  computeDatasetMetrics(ws.datasets, ws.validationReport?.summary?.totalRequiredPeriods || 0),
+)
+
+const activeStageIndex = computed(() => currentProgress.value?.stageIndex ?? 0)
+
+const localizedAgentTrace = computed(() =>
+  (ws.scheduleResult?.agentTrace || []).map((step, idx) => localizeAgentTraceStep(step, idx)),
+)
+
+const seedBadgeLabel = computed(() => {
+  if (ws.seedMode === 'random') return tr('สุ่มทุกรอบ', 'Random')
+  return `#${ws.fixedSeed ?? 42}`
+})
+
+function startElapsedTimer() {
+  stopElapsedTimer()
+  runStartedAt = performance.now()
+  elapsedMs.value = 0
+  elapsedTimer = window.setInterval(() => {
+    elapsedMs.value = Math.max(0, performance.now() - runStartedAt)
+  }, 100)
+}
+
+function stopElapsedTimer() {
+  if (elapsedTimer !== null) {
+    window.clearInterval(elapsedTimer)
+    elapsedTimer = null
+  }
+}
+
+onUnmounted(() => {
+  stopElapsedTimer()
+})
+
+function recordProgress(percent, phase, rawMessage = '') {
+  const info = describeProgressEvent({
+    phase,
+    percent,
+    rawMessage,
+    datasets: ws.datasets,
+    totalRequired: datasetMetrics.value.requiredPeriods,
+    specialRules: activeRunRules.value,
+  })
+  progressPct.value = info.percent
+  currentPhase.value = info.phase
+  currentProgress.value = info
+
+  const last = activityLog.value[activityLog.value.length - 1]
+  if (!last || last.phase !== info.phase || last.headlineTh !== info.headlineTh) {
+    activityLog.value.push({
+      id: `${Date.now()}-${activityLog.value.length}`,
+      at: formatElapsedClock(performance.now() - runStartedAt),
+      phase: info.phase,
+      stageIndex: info.stageIndex,
+      headlineTh: info.headlineTh,
+      headlineEn: info.headlineEn,
+      detailTh: info.detailTh,
+      detailEn: info.detailEn,
+      isRepairing: info.isRepairing,
+    })
+  }
+}
 
 function rollRandomSeed() {
   ws.fixedSeed = Math.floor(Math.random() * 2147483647)
@@ -53,12 +155,7 @@ function handleCancelRun() {
 }
 
 async function handleRunSolver() {
-  if (!ws.isReadyToGenerate) return
-  status.value = 'running'
-  progressPct.value = 5
-  progressLabel.value = tr('เริ่มต้นระบบจัดตาราง AI...', 'Initializing AI Scheduler...')
-  queueInfo.value = null
-  errorMessage.value = ''
+  if (!ws.isReadyToGenerate || status.value === 'running') return
 
   const effectiveSeed =
     ws.seedMode === 'fixed'
@@ -67,13 +164,28 @@ async function handleRunSolver() {
 
   if (ws.seedMode === 'fixed') ws.fixedSeed = effectiveSeed
 
+  status.value = 'running'
+  showSeedSettings.value = false
+  activeRunSeed.value = effectiveSeed
+  activeRunRules.value = [...ws.specialRules]
+  activityLog.value = []
+  lastStageBeforeCancel.value = null
+  queueInfo.value = null
+  errorMessage.value = ''
+
+  startElapsedTimer()
+  recordProgress(4, 'sync', 'Preparing 7 datasets')
+
+  await nextTick()
+  executionPanelRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+
   abortController = new AbortController()
 
   try {
     let datasetId = null
     const useBackend = auth.isBackendSession
     if (useBackend) {
-      progressLabel.value = tr('กำลังเตรียมชุดข้อมูล 7 ตารางเพื่อประมวลผล...', 'Preparing 7 datasets for scheduling...')
+      recordProgress(6, 'sync', 'Syncing 7 tables to backend')
       const synced = await ws.syncDatasetToBackend({ autoCleanse: true })
       datasetId = synced?.id || ws.backendDatasetId
     }
@@ -88,25 +200,27 @@ async function handleRunSolver() {
       seed: effectiveSeed,
       timeLimitSec: Number(ws.timeLimitSec) || 20,
       signal: abortController.signal,
-      onProgress: (pct, thMsg, enMsg) => {
-        progressPct.value = pct
-        progressLabel.value = tr(thMsg, enMsg)
+      onProgress: (pct, thMsg, enMsg, meta) => {
+        recordProgress(pct, meta?.phase || '', meta?.rawMessage || enMsg || thMsg)
       },
       onQueueStatus: (q) => {
         queueInfo.value = q
       },
     })
     ws.setScheduleResult(result)
+    recordProgress(100, 'completed', 'Schedule completed')
     status.value = 'succeeded'
   } catch (err) {
     if (err?.name === 'AbortError') {
+      lastStageBeforeCancel.value = currentProgress.value
       status.value = 'cancelled'
-      progressLabel.value = tr('ยกเลิกการคำนวณโดยผู้ใช้', 'Generation cancelled by user')
     } else {
       status.value = 'failed'
-      errorMessage.value = err?.message || tr('เกิดข้อผิดพลาดระหว่างจัดตารางเรียน', 'Failed to generate timetable')
+      errorMessage.value =
+        err?.message || tr('เกิดข้อผิดพลาดระหว่างจัดตารางเรียน', 'Failed to generate timetable')
     }
   } finally {
+    stopElapsedTimer()
     abortController = null
     queueInfo.value = null
   }
@@ -128,7 +242,8 @@ async function handleRunBackendBenchmark() {
     ws.attachBenchmarkResult(bmk)
   } catch (err) {
     await modalRef.value?.notify(
-      err?.message || tr('ไม่สามารถเปรียบเทียบประสิทธิภาพการจัดตารางได้ในขณะนี้', 'Performance comparison failed right now.'),
+      err?.message ||
+        tr('ไม่สามารถเปรียบเทียบประสิทธิภาพการจัดตารางได้ในขณะนี้', 'Performance comparison failed right now.'),
       { title: tr('เปรียบเทียบไม่สำเร็จ', 'Comparison Error'), tone: 'error' },
     )
   } finally {
@@ -143,8 +258,8 @@ async function handleRunBackendBenchmark() {
       :title="tr('ตั้งค่าเงื่อนไขและจัดตารางเรียนอัตโนมัติ', 'Configure Rules & Generate Timetable')"
       :description="
         tr(
-          'ระบบบังคับใช้กฎพื้นฐานไม่ให้ตารางชนกันโดยอัตโนมัติ คุณสามารถเลือกเปิด–ปิดเงื่อนไขเสริม เพิ่มข้อจำกัดเฉพาะบุคคลหรือห้องเรียน และตรวจสอบผลลัพธ์ได้ทันที',
-          'Automatically enforces core clash-free rules. Toggle optional school policies, add custom teacher/room constraints, and verify results instantly.',
+          'ระบบบังคับใช้กฎพื้นฐานไม่ให้ตารางชนกันโดยอัตโนมัติ เลือกเงื่อนไขเสริมที่ต้องการ แล้วกดจัดตารางเรียนพร้อมติดตามการทำงานของ AI แบบเรียลไทม์',
+          'Core clash-free rules are enforced automatically. Choose optional school policies and watch the AI scheduler step-by-step.',
         )
       "
     >
@@ -155,24 +270,19 @@ async function handleRunBackendBenchmark() {
         @click="handleCancelRun"
       >
         <Square class="size-4" />
-        <span>{{ tr('ยกเลิกการคำนวณ', 'Cancel Run') }}</span>
+        <span>{{ tr('หยุดการประมวลผล', 'Stop AI Run') }}</span>
       </button>
       <button
+        v-else
         type="button"
         class="btn"
-        :disabled="!ws.isReadyToGenerate || status === 'running'"
+        :disabled="!ws.isReadyToGenerate"
         @click="handleRunSolver"
       >
-        <Loader2 v-if="status === 'running'" class="size-4 animate-spin" />
+        <RotateCcw v-if="ws.hasSchedule" class="size-4" />
         <Play v-else class="size-4" />
         <span>
-          {{
-            status === 'running'
-              ? tr('กำลังคำนวณ...', 'Running AI...')
-              : ws.hasSchedule
-                ? tr('จัดตารางใหม่ (Retry)', 'Re-run Solver')
-                : tr('เริ่มจัดตารางเรียน AI', 'Run AI Solver')
-          }}
+          {{ ws.hasSchedule ? tr('จัดตารางเรียนใหม่', 'Re-run AI Solver') : tr('เริ่มจัดตารางเรียน AI', 'Start AI Scheduler') }}
         </span>
       </button>
     </WorkflowHeader>
@@ -186,7 +296,10 @@ async function handleRunBackendBenchmark() {
         {{
           !ws.isAllDatasetsLoaded
             ? tr('กรุณานำเข้าข้อมูลให้ครบทั้ง 7 ตารางก่อน', 'Please import all 7 tables first.')
-            : tr(`พบรายการต้องทำความสะอาด/ตรวจสอบ ${ws.validationReport.totalCount} รายการ กรุณาจัดการในหน้าตรวจสอบก่อน`, `${ws.validationReport.totalCount} data quality items must be resolved in Validate first.`)
+            : tr(
+                `พบรายการต้องทำความสะอาด/ตรวจสอบ ${ws.validationReport.totalCount} รายการ กรุณาจัดการในหน้าตรวจสอบก่อน`,
+                `${ws.validationReport.totalCount} data quality items must be resolved in Validate first.`,
+              )
         }}
       </p>
       <div class="mt-4 flex flex-wrap justify-center gap-2">
@@ -195,7 +308,9 @@ async function handleRunBackendBenchmark() {
           class="btn"
           @click="router.push(!ws.isAllDatasetsLoaded ? '/upload' : '/validate')"
         >
-          <span>{{ !ws.isAllDatasetsLoaded ? tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') : tr('ไปหน้าตรวจสอบข้อมูล', 'Go to Validate') }}</span>
+          <span>
+            {{ !ws.isAllDatasetsLoaded ? tr('ไปหน้านำเข้าข้อมูล', 'Go to Upload') : tr('ไปหน้าตรวจสอบข้อมูล', 'Go to Validate') }}
+          </span>
           <ArrowRight class="size-4" />
         </button>
       </div>
@@ -203,14 +318,19 @@ async function handleRunBackendBenchmark() {
 
     <template v-else>
       <!-- Mandatory Hard Constraints H1–H10 Card -->
-      <section class="card border-emerald-200 bg-emerald-50/35">
+      <section class="card border-emerald-200 bg-emerald-50">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-start gap-3">
             <div class="icon-tile !bg-white"><ShieldCheck class="size-5" /></div>
             <div>
               <p class="section-label">{{ tr('เงื่อนไขพื้นฐานของระบบ (เปิดใช้อัตโนมัติ)', 'CORE SCHEDULING RULES (ALWAYS ACTIVE)') }}</p>
               <h2 class="mt-0.5 text-base font-bold">
-                {{ tr('H1–H10: ครบคาบ • เว้นพักเที่ยง • กลุ่ม ≤ 8/วัน • ครู ≤ 6/วัน & 26/สัปดาห์ • ครูคนเดิมตลอดสัปดาห์', 'H1–H10: Complete • Lunch Break • Group ≤ 8/d • Teacher ≤ 6/d & 26/wk • Single Teacher per Pair') }}
+                {{
+                  tr(
+                    'H1–H10: ครบคาบ • เว้นพักเที่ยง • กลุ่ม ≤ 8/วัน • ครู ≤ 6/วัน & 26/สัปดาห์ • ครูคนเดิมตลอดสัปดาห์',
+                    'H1–H10: Complete • Lunch Break • Group ≤ 8/d • Teacher ≤ 6/d & 26/wk • Single Teacher per Pair',
+                  )
+                }}
               </h2>
             </div>
           </div>
@@ -227,7 +347,7 @@ async function handleRunBackendBenchmark() {
           <div
             v-for="r in HARD_CONSTRAINTS_META"
             :key="r.code"
-            class="flex items-start gap-2.5 rounded-xl border border-emerald-200/70 bg-white p-2.5 text-xs"
+            class="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-white p-2.5 text-xs"
           >
             <span class="inline-flex h-6 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-50 font-mono text-[11px] font-bold text-primary-700">
               {{ r.code }}
@@ -251,12 +371,12 @@ async function handleRunBackendBenchmark() {
           </div>
           <span
             class="status-chip"
-            :class="ws.specialRules.length === 2 ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-50 text-amber-800'"
+            :class="ws.specialRules.length > 0 ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-700'"
           >
             {{
               tr(
-                `เลือกอยู่ ${ws.specialRules.length} ข้อ: [${ws.specialRules.join(' + ') || 'ไม่มี'}]`,
-                `Active (${ws.specialRules.length}): [${ws.specialRules.join(' + ') || 'none'}]`,
+                `เปิดใช้อยู่ ${ws.specialRules.length} ข้อ: [${ws.specialRules.join(' + ') || 'เฉพาะ H1–H10'}]`,
+                `Active (${ws.specialRules.length}): [${ws.specialRules.join(' + ') || 'H1–H10 only'}]`,
               )
             }}
           </span>
@@ -267,7 +387,8 @@ async function handleRunBackendBenchmark() {
             v-for="rule in SPECIAL_CONSTRAINTS_META"
             :key="rule.code"
             type="button"
-            class="flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition-all"
+            :disabled="status === 'running'"
+            class="flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60"
             :class="
               ws.specialRules.includes(rule.code)
                 ? 'border-primary-700 bg-emerald-50 ring-1 ring-primary-700'
@@ -307,6 +428,7 @@ async function handleRunBackendBenchmark() {
         <button
           type="button"
           class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+          :disabled="status === 'running'"
           @click="showCustomEditor = !showCustomEditor"
         >
           {{
@@ -323,242 +445,636 @@ async function handleRunBackendBenchmark() {
         </div>
       </div>
 
-      <!-- Seed Control & Live Status Split -->
-      <section class="mt-5 grid gap-5 xl:grid-cols-[0.95fr_1.25fr]">
-        <!-- Reproducible Seed Control -->
-        <div class="card">
-          <p class="section-label">{{ tr('ความโปร่งใสและทำซ้ำได้ (SOLVER SEED)', 'REPRODUCIBLE SEED CONTROL') }}</p>
-          <h2 class="mt-0.5 text-lg font-bold">{{ tr('ตั้งค่า Seed และรันจัดตาราง AI', 'Configure Seed & Launch AI Solver') }}</h2>
-          <p class="mt-1 text-xs text-slate-600">
-            {{
-              tr(
-                'ค่า Seed เดียวกันบนชุดข้อมูลและเงื่อนไขเดียวกัน จะให้ผลลัพธ์ตรงกัน 100% ทุกครั้งสำหรับทดสอบซ้ำ',
-                'Identical Seed + dataset + constraints always reproduce the exact same timetable.',
-              )
-            }}
-          </p>
-
-          <div class="mt-4 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              class="cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
-              :class="
-                ws.seedMode === 'fixed'
-                  ? 'border-primary-700 bg-primary-700 text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-              "
-              @click="ws.seedMode = 'fixed'"
+      <!-- Unified AI Execution Command & Live Monitor -->
+      <section ref="executionPanelRef" class="ai-console card mt-5 overflow-hidden !p-0">
+        <!-- Top Command Bar -->
+        <div class="ai-console-header flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6">
+          <div class="flex min-w-0 items-center gap-3">
+            <div
+              class="icon-tile"
+              :class="status === 'running' ? 'ai-icon-pulse' : ''"
             >
-              {{ tr('ค่าคงที่ (Fixed Seed)', 'Fixed Seed') }}
-            </button>
-            <button
-              type="button"
-              class="cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
-              :class="
-                ws.seedMode === 'random'
-                  ? 'border-primary-700 bg-primary-700 text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-              "
-              @click="ws.seedMode = 'random'"
-            >
-              {{ tr('สุ่มใหม่ทุกรอบ (Random)', 'Random Seed') }}
-            </button>
+              <Cpu v-if="status === 'running'" class="size-5" />
+              <Bot v-else class="size-5" />
+            </div>
+            <div class="min-w-0">
+              <h2 class="text-base font-bold sm:text-lg">
+                {{
+                  status === 'running'
+                    ? tr('AI กำลังประมวลผลจัดตารางเรียน', 'AI Scheduler Is Running')
+                    : tr('แผงสั่งงานและติดตามผลจัดตาราง AI', 'AI Scheduling Command & Status')
+                }}
+              </h2>
+              <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                <span class="inline-flex items-center gap-1 font-medium">
+                  <Database class="size-3.5 text-primary-700" />
+                  <span class="tabular-nums">
+                    {{
+                      tr(
+                        `${datasetMetrics.groups} กลุ่ม • ${datasetMetrics.teachers} ครู • ${datasetMetrics.rooms} ห้อง • ${datasetMetrics.subjects} วิชา • ${datasetMetrics.requiredPeriods} คาบ`,
+                        `${datasetMetrics.groups} groups • ${datasetMetrics.teachers} teachers • ${datasetMetrics.rooms} rooms • ${datasetMetrics.subjects} subjects • ${datasetMetrics.requiredPeriods} periods`,
+                      )
+                    }}
+                  </span>
+                </span>
+                <span class="text-slate-300">•</span>
+                <span class="font-semibold text-primary-700">
+                  {{
+                    ws.specialRules.length
+                      ? tr(`กฎ H1–H10 + [${ws.specialRules.join('+')}]`, `H1–H10 + [${ws.specialRules.join('+')}]`)
+                      : tr('กฎพื้นฐาน H1–H10', 'Core H1–H10')
+                  }}
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div v-if="ws.seedMode === 'fixed'" class="mt-4">
-            <label for="seed-input" class="block text-xs font-semibold text-slate-600">
-              {{ tr('ค่า Seed (0 – 2,147,483,647)', 'Seed Integer (0 – 2,147,483,647)') }}
-            </label>
-            <div class="mt-1.5 flex gap-2">
+          <!-- Controls: Compact Seed Toggle + Primary Launch/Stop -->
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="btn-ghost min-h-10 rounded-xl px-3 py-2 text-xs"
+              :disabled="status === 'running'"
+              :aria-expanded="showSeedSettings"
+              @click="showSeedSettings = !showSeedSettings"
+            >
+              <SlidersHorizontal class="size-3.5 text-slate-500" />
+              <span>{{ tr('ตั้งค่า Seed', 'Seed') }}:</span>
+              <span class="font-mono font-bold text-primary-700">{{ seedBadgeLabel }}</span>
+              <ChevronDown
+                class="size-3.5 text-slate-400 transition-transform duration-200"
+                :class="showSeedSettings ? 'rotate-180' : ''"
+              />
+            </button>
+
+            <button
+              v-if="status === 'running'"
+              type="button"
+              class="btn-ghost min-h-10 rounded-xl border-red-200 px-4 py-2 text-xs text-red-600 hover:bg-red-50"
+              @click="handleCancelRun"
+            >
+              <Square class="size-3.5" />
+              <span>{{ tr('หยุดการประมวลผล', 'Stop Run') }}</span>
+            </button>
+
+            <button
+              v-else
+              type="button"
+              class="btn min-h-10 rounded-xl px-4 py-2 text-sm"
+              @click="handleRunSolver"
+            >
+              <RotateCcw v-if="ws.hasSchedule || status === 'cancelled' || status === 'failed'" class="size-4" />
+              <Play v-else class="size-4" />
+              <span>
+                {{
+                  status === 'cancelled' || status === 'failed'
+                    ? tr('เริ่มจัดตารางใหม่', 'Run Again')
+                    : ws.hasSchedule
+                      ? tr('จัดตารางเรียนใหม่', 'Re-run AI')
+                      : tr('เริ่มจัดตารางเรียน AI', 'Start AI Scheduler')
+                }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Seed Settings Drawer -->
+        <div
+          v-if="showSeedSettings && status !== 'running'"
+          class="ai-seed-drawer border-b border-slate-200 bg-slate-50 px-5 py-3.5 sm:px-6"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold text-slate-700">
+                {{ tr('รูปแบบค่า Seed:', 'Seed Mode:') }}
+              </span>
+              <div class="inline-flex rounded-xl border border-slate-200 bg-white p-0.5">
+                <button
+                  type="button"
+                  class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+                  :class="
+                    ws.seedMode === 'fixed'
+                      ? 'bg-primary-700 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  "
+                  @click="ws.seedMode = 'fixed'"
+                >
+                  {{ tr('ค่าคงที่ (ผลซ้ำเดิม 100%)', 'Fixed (Reproducible)') }}
+                </button>
+                <button
+                  type="button"
+                  class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+                  :class="
+                    ws.seedMode === 'random'
+                      ? 'bg-primary-700 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  "
+                  @click="ws.seedMode = 'random'"
+                >
+                  {{ tr('สุ่มใหม่ทุกรอบ', 'Random Each Run') }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="ws.seedMode === 'fixed'" class="flex items-center gap-2">
+              <label for="seed-input" class="text-xs font-semibold text-slate-600">
+                {{ tr('เลข Seed', 'Seed #') }}
+              </label>
               <input
                 id="seed-input"
                 v-model.number="ws.fixedSeed"
                 type="number"
                 min="0"
                 max="2147483647"
-                class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm"
+                class="w-32 rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs"
               />
-              <button type="button" class="btn-ghost shrink-0" @click="rollRandomSeed">
-                <Dices class="size-4" />
+              <button type="button" class="btn-ghost min-h-8 rounded-xl px-3 py-1 text-xs" @click="rollRandomSeed">
+                <Dices class="size-3.5" />
                 <span>{{ tr('สุ่มเลข', 'Roll') }}</span>
               </button>
             </div>
           </div>
-
-          <div class="mt-5 flex gap-2">
-            <button
-              type="button"
-              class="btn flex-1"
-              :disabled="status === 'running'"
-              @click="handleRunSolver"
-            >
-              <Loader2 v-if="status === 'running'" class="size-4 animate-spin" />
-              <Play v-else class="size-4" />
-              <span>{{ tr('ประมวลผลจัดตาราง AI', 'Run AI Scheduler') }}</span>
-            </button>
-            <button
-              v-if="status === 'running'"
-              type="button"
-              class="btn-ghost text-red-600"
-              @click="handleCancelRun"
-            >
-              <Square class="size-4" />
-              <span>{{ tr('หยุด', 'Stop') }}</span>
-            </button>
-          </div>
+          <p class="mt-2 text-[11px] text-slate-500">
+            {{
+              tr(
+                'ค่า Seed เดียวกันบนข้อมูลและเงื่อนไขเดียวกัน จะจัดตารางได้ผลลัพธ์ตรงกัน 100% ทุกครั้ง เหมาะสำหรับตรวจสอบซ้ำ หรือเลือก "สุ่มใหม่ทุกรอบ" หากต้องการให้ AI ลองจัดรูปแบบตารางอื่น',
+                'Using the same Seed with identical data & rules always reproduces the exact same schedule. Choose Random to explore alternative valid layouts.',
+              )
+            }}
+          </p>
         </div>
 
-        <!-- Live Execution Status & Progress -->
-        <div class="card flex flex-col justify-between gap-4">
-          <div>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p class="section-label">{{ tr('สถานะและผลลัพธ์', 'EXECUTION STATUS & RESULT') }}</p>
-                <h2 class="mt-0.5 text-lg font-bold">{{ tr('ผลการประมวลผลล่าสุด', 'Latest Solver Outcome') }}</h2>
+        <!-- ================================================================
+             STATE 1: RUNNING — Live AI Pipeline & Reading Inspector
+             (No stale Export / Open Timetable buttons or previous Seed tags!)
+             ================================================================ -->
+        <div v-if="status === 'running'" class="space-y-5 p-5 sm:p-6">
+          <!-- Active Stage Hero Progress Strip -->
+          <div class="ai-running-banner rounded-2xl border border-emerald-200 bg-emerald-50 p-4 sm:p-5">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="flex min-w-0 items-start gap-3">
+                <span class="ai-live-dot mt-1.5 shrink-0" aria-hidden="true" />
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-xs font-bold text-primary-700">
+                      {{
+                        tr(
+                          `ขั้นตอนที่ ${activeStageIndex + 1} จาก ${AI_PIPELINE_STAGES.length}`,
+                          `Step ${activeStageIndex + 1} of ${AI_PIPELINE_STAGES.length}`,
+                        )
+                      }}
+                    </span>
+                    <span
+                      v-if="currentProgress?.isRepairing"
+                      class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800"
+                    >
+                      {{ tr('โหมดปรับแก้เพิ่มเติมอัตโนมัติ', 'Adaptive Repair Active') }}
+                    </span>
+                    <span class="font-mono text-[11px] text-emerald-800">
+                      Seed #{{ activeRunSeed }}
+                    </span>
+                  </div>
+                  <p class="mt-1 text-base font-bold text-emerald-950">
+                    {{
+                      currentProgress
+                        ? tr(currentProgress.headlineTh, currentProgress.headlineEn)
+                        : tr('กำลังเริ่มต้นระบบจัดตาราง AI...', 'Initializing AI scheduler...')
+                    }}
+                  </p>
+                  <p class="mt-0.5 text-xs leading-relaxed text-emerald-800">
+                    {{
+                      currentProgress
+                        ? tr(currentProgress.detailTh, currentProgress.detailEn)
+                        : ''
+                    }}
+                  </p>
+                </div>
               </div>
-              <div v-if="ws.scheduleResult" class="flex flex-wrap items-center gap-1.5">
-                <span class="status-chip bg-emerald-100 font-mono text-emerald-900">
-                  Seed #{{ ws.scheduleResult.seed }}
-                </span>
-                <span class="status-chip bg-slate-100 font-mono text-slate-700">
-                  [{{ (ws.scheduleResult.specialRules || []).join('+') || 'H1–H10' }}]
+
+              <!-- Elapsed Timer + Percentage -->
+              <div class="flex shrink-0 items-center gap-3 self-center">
+                <div class="ai-timer-pill inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3 py-1.5 font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                  <Clock class="size-3.5 text-primary-700" />
+                  <span>{{ formatElapsedClock(elapsedMs) }}</span>
+                </div>
+                <span class="min-w-12 text-right text-xl font-extrabold tabular-nums text-primary-700">
+                  {{ progressPct }}%
                 </span>
               </div>
             </div>
 
-            <!-- Running Progress -->
-            <div v-if="status === 'running'" class="mt-5 space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-              <div class="flex items-center justify-between gap-2 text-xs font-bold text-emerald-950">
-                <span class="flex items-center gap-2">
-                  <Loader2 class="size-4 animate-spin text-primary-700" />
-                  <span>{{ progressLabel }}</span>
-                </span>
-                <span class="tabular-nums">{{ progressPct }}%</span>
-              </div>
-              <div class="h-2.5 w-full overflow-hidden rounded-full bg-white">
-                <div
-                  class="h-full rounded-full bg-primary-600 transition-all duration-200"
-                  :style="{ width: `${progressPct}%` }"
-                />
-              </div>
-              <p v-if="queueInfo" class="font-mono text-[11px] text-emerald-800">
+            <!-- Smooth Progress Track -->
+            <div class="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-white">
+              <div
+                class="ai-progress-fill h-full rounded-full bg-primary-600 transition-all duration-300"
+                :style="{ width: `${Math.max(4, progressPct)}%` }"
+              />
+            </div>
+
+            <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800">
+              <span>
                 {{
-                  tr(
-                    `สถานะคิวประมวลผล: กำลังทำงาน ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} • รอคิว ${queueInfo.queuedCount}`,
-                    `Processing Queue: Active ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} • Queued ${queueInfo.queuedCount}`,
-                  )
+                  auth.isBackendSession
+                    ? tr('กำลังคำนวณด้วยเครื่องมือ OR-Tools CP-SAT บนเซิร์ฟเวอร์', 'Solving with OR-Tools CP-SAT engine on server')
+                    : tr('กำลังคำนวณในเบราว์เซอร์ (โหมดออฟไลน์)', 'Solving locally in browser (offline mode)')
                 }}
-              </p>
+              </span>
+              <span v-if="queueInfo" class="font-mono">
+                {{
+                  queueInfo.queuedCount > 0
+                    ? tr(`คิวบนเซิร์ฟเวอร์: กำลังทำงาน ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} • รอคิว ${queueInfo.queuedCount}`, `Server Queue: ${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs} active • ${queueInfo.queuedCount} queued`)
+                    : tr(`คิวเซิร์ฟเวอร์พร้อมทำงาน (${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs})`, `Worker active (${queueInfo.activeCount}/${queueInfo.maxConcurrentJobs})`)
+                }}
+              </span>
             </div>
+          </div>
 
-            <!-- Cancelled -->
-            <div v-else-if="status === 'cancelled'" class="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-              <span>{{ tr('ยกเลิกการประมวลผลเรียบร้อยแล้ว สามารถปรับเงื่อนไขและลองใหม่ได้', 'Solver run was cancelled. Adjust settings and retry.') }}</span>
-              <button type="button" class="btn-ghost min-h-8 rounded-lg px-3 py-1 text-xs" @click="handleRunSolver">
-                <RotateCcw class="size-3.5" />
-                <span>{{ tr('ลองใหม่', 'Retry') }}</span>
-              </button>
-            </div>
-
-            <!-- Failed -->
-            <div v-else-if="status === 'failed'" class="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-              <p class="font-bold">{{ tr('จัดตารางไม่สำเร็จ', 'Generation Failed') }}</p>
-              <p class="mt-1 text-xs">{{ errorMessage }}</p>
-            </div>
-
-            <!-- Result Summary -->
-            <div v-else-if="ws.scheduleResult && activeAudit" class="mt-4 space-y-4">
-              <div
-                class="flex items-center gap-2.5 rounded-xl border p-3 text-sm font-bold"
-                :class="
-                  activeAudit.passed
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                    : 'border-amber-200 bg-amber-50 text-amber-900'
-                "
-              >
-                <CheckCircle2 v-if="activeAudit.passed" class="size-5 shrink-0 text-primary-700" />
-                <AlertTriangle v-else class="size-5 shrink-0 text-amber-700" />
-                <span>
-                  {{
-                    activeAudit.passed
-                      ? tr(
-                          `ผ่านครบทุกข้อ H1–H10 และเงื่อนไขพิเศษ! จัดได้ ${activeAudit.totalScheduled}/${activeAudit.totalRequired} คาบ (${ws.scheduleResult.durationMs} ms)`,
-                          `100% Verified (H1–H10 & active A–E)! Scheduled ${activeAudit.totalScheduled}/${activeAudit.totalRequired} periods (${ws.scheduleResult.durationMs} ms)`,
-                        )
-                      : tr(
-                          `จัดได้ ${activeAudit.totalScheduled}/${activeAudit.totalRequired} คาบ — พบข้อขัดแย้ง ${activeAudit.totalViolations} รายการ`,
-                          `Scheduled ${activeAudit.totalScheduled}/${activeAudit.totalRequired} periods — ${activeAudit.totalViolations} violation(s) found`,
-                        )
-                  }}
+          <!-- 2-Column Live Inspector: 6-Step Pipeline + Currently Reading & Live Feed -->
+          <div class="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
+            <!-- Left: 6-Step Pipeline Stepper -->
+            <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                <h3 class="text-xs font-bold tracking-wide uppercase text-slate-700">
+                  {{ tr('ลำดับการทำงานของ AI', 'AI Execution Pipeline') }}
+                </h3>
+                <span class="text-[11px] font-semibold tabular-nums text-primary-700">
+                  {{ activeStageIndex + 1 }}/{{ AI_PIPELINE_STAGES.length }}
                 </span>
               </div>
 
-              <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p class="text-[11px] font-semibold text-slate-500">{{ tr('คาบที่จัดได้', 'Scheduled') }}</p>
-                  <p class="mt-0.5 text-lg font-bold tabular-nums text-primary-700">
-                    {{ activeAudit.totalScheduled }}/{{ activeAudit.totalRequired }}
-                  </p>
-                </div>
-                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p class="text-[11px] font-semibold text-slate-500">{{ tr('ข้อขัดแย้งจริง', 'Violations') }}</p>
-                  <p
-                    class="mt-0.5 text-lg font-bold tabular-nums"
-                    :class="activeAudit.totalViolations === 0 ? 'text-primary-700' : 'text-red-600'"
+              <ol class="mt-3 space-y-2">
+                <li
+                  v-for="(stage, idx) in AI_PIPELINE_STAGES"
+                  :key="stage.id"
+                  class="ai-step-row flex items-start gap-3 rounded-xl border px-3 py-2.5 transition-all"
+                  :class="
+                    idx < activeStageIndex
+                      ? 'ai-step-done border-emerald-200 bg-white'
+                      : idx === activeStageIndex
+                        ? 'ai-step-active border-primary-700 bg-emerald-50'
+                        : 'ai-step-pending border-transparent bg-transparent opacity-65'
+                  "
+                >
+                  <!-- Step Indicator -->
+                  <span
+                    class="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
+                    :class="
+                      idx < activeStageIndex
+                        ? 'bg-primary-700 text-white'
+                        : idx === activeStageIndex
+                          ? 'bg-primary-600 text-white'
+                          : 'border border-slate-300 bg-white text-slate-500'
+                    "
                   >
-                    {{ activeAudit.totalViolations }}
-                  </p>
+                    <Check v-if="idx < activeStageIndex" class="size-3.5" />
+                    <Loader2 v-else-if="idx === activeStageIndex" class="size-3.5 animate-spin" />
+                    <span v-else>{{ stage.order }}</span>
+                  </span>
+
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <p
+                        class="text-xs font-bold"
+                        :class="
+                          idx === activeStageIndex
+                            ? 'text-emerald-950'
+                            : idx < activeStageIndex
+                              ? 'text-slate-800'
+                              : 'text-slate-600'
+                        "
+                      >
+                        {{ tr(stage.titleTh, stage.titleEn) }}
+                      </p>
+                      <span
+                        class="shrink-0 text-[10px] font-bold"
+                        :class="
+                          idx < activeStageIndex
+                            ? 'text-primary-700'
+                            : idx === activeStageIndex
+                              ? 'text-primary-700'
+                              : 'text-slate-400'
+                        "
+                      >
+                        {{
+                          idx < activeStageIndex
+                            ? tr('เสร็จแล้ว', 'Done')
+                            : idx === activeStageIndex
+                              ? tr('กำลังทำ', 'Active')
+                              : tr('รอคิว', 'Pending')
+                        }}
+                      </span>
+                    </div>
+                    <p
+                      v-if="idx === activeStageIndex"
+                      class="mt-1 text-[11px] leading-relaxed text-emerald-800"
+                    >
+                      {{ currentProgress ? tr(currentProgress.detailTh, currentProgress.detailEn) : tr(stage.descTh, stage.descEn) }}
+                    </p>
+                  </div>
+                </li>
+              </ol>
+            </div>
+
+            <!-- Right: What AI Is Reading Right Now + Live Activity Log -->
+            <div class="flex flex-col gap-4">
+              <!-- Currently Reading Card -->
+              <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <div class="flex items-center gap-2 pb-2.5 border-b border-slate-200">
+                  <FileSpreadsheet class="size-4 text-primary-700" />
+                  <h3 class="text-xs font-bold tracking-wide uppercase text-slate-700">
+                    {{ tr('AI กำลังอ่านและพิจารณาข้อมูล', 'Currently Reading & Checking') }}
+                  </h3>
                 </div>
-                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p class="text-[11px] font-semibold text-slate-500">{{ tr('อัตราใช้ห้อง', 'Room Util') }}</p>
-                  <p class="mt-0.5 text-lg font-bold tabular-nums text-primary-900">
-                    {{ activeAudit.kpi.roomUtilizationPct }}%
-                  </p>
-                </div>
-                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p class="text-[11px] font-semibold text-slate-500">{{ tr('ภาระครูสูงสุด', 'Max Teacher') }}</p>
-                  <p class="mt-0.5 text-lg font-bold tabular-nums text-primary-900">
-                    {{ activeAudit.kpi.maxTeacherWeekly }}/26
-                  </p>
+
+                <div class="mt-3 flex flex-wrap gap-1.5">
+                  <span
+                    v-for="item in currentProgress?.readingItems || []"
+                    :key="item.key"
+                    class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                    :class="
+                      item.kind === 'rule'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    "
+                  >
+                    <ShieldCheck v-if="item.kind === 'rule'" class="size-3 text-primary-700" />
+                    <Database v-else class="size-3 text-slate-500" />
+                    <span>{{ tr(item.th, item.en) }}</span>
+                  </span>
                 </div>
               </div>
 
-              <!-- Unscheduled Items Report (Honest Reporting per Brief Section 7 & 8) -->
-              <div
-                v-if="activeAudit.missingPairs.length > 0"
-                class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"
-              >
-                <p class="font-bold">
-                  {{ tr(`รายการที่จัดไม่ครบ (${activeAudit.missingPairs.length} รายการ)`, `Unscheduled / Incomplete Pairs (${activeAudit.missingPairs.length})`) }}
-                </p>
-                <ul class="mt-1 list-disc space-y-0.5 pl-5">
-                  <li v-for="m in activeAudit.missingPairs.slice(0, 10)" :key="`${m.group_id}-${m.subject_id}`">
-                    {{ m.group_id }} • {{ m.subject_id }} ({{ m.subject_name }}): {{ m.scheduled }}/{{ m.required }}
+              <!-- Live Timestamped Activity Log -->
+              <div class="flex-1 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+                  <h3 class="text-xs font-bold tracking-wide uppercase text-slate-700">
+                    {{ tr('บันทึกการทำงานแบบเรียลไทม์', 'Live Activity Log') }}
+                  </h3>
+                  <span class="font-mono text-[11px] text-slate-500">
+                    {{ activityLog.length }} {{ tr('รายการ', 'events') }}
+                  </span>
+                </div>
+
+                <ul class="mt-3 max-h-56 space-y-2 overflow-y-auto pr-1">
+                  <li
+                    v-for="(entry, idx) in activityLog"
+                    :key="entry.id"
+                    class="flex items-start gap-2.5 text-xs"
+                  >
+                    <span class="mt-0.5 shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
+                      {{ entry.at }}
+                    </span>
+                    <div class="min-w-0 flex-1">
+                      <p
+                        class="font-semibold leading-snug"
+                        :class="idx === activityLog.length - 1 ? 'text-primary-700' : 'text-slate-700'"
+                      >
+                        {{ tr(entry.headlineTh, entry.headlineEn) }}
+                      </p>
+                    </div>
                   </li>
                 </ul>
               </div>
             </div>
+          </div>
+        </div>
 
-            <!-- Idle -->
-            <div v-else class="mt-6 rounded-2xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-              {{ tr('กดปุ่ม "ประมวลผลจัดตาราง AI" เพื่อสร้างตารางเรียนและตรวจสอบความถูกต้องทุกเงื่อนไขอัตโนมัติ', 'Click "Run AI Scheduler" to generate your timetable and verify all constraints automatically.') }}
+        <!-- ================================================================
+             STATE 2: CANCELLED — Clean Recovery State (NO stale export buttons)
+             ================================================================ -->
+        <div v-else-if="status === 'cancelled'" class="p-5 sm:p-6">
+          <div class="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+              <div class="flex items-start gap-3">
+                <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-amber-700 border border-amber-200">
+                  <AlertTriangle class="size-5" />
+                </div>
+                <div>
+                  <h3 class="text-base font-bold text-amber-900">
+                    {{ tr('ยกเลิกการประมวลผลรอบนี้เรียบร้อยแล้ว', 'This Scheduling Run Was Cancelled') }}
+                  </h3>
+                  <p class="mt-1 text-xs leading-relaxed text-amber-800">
+                    {{
+                      lastStageBeforeCancel
+                        ? tr(
+                            `หยุดการทำงานระหว่างขั้นตอน: "${lastStageBeforeCancel.headlineTh}" — คุณสามารถปรับเงื่อนไขเสริม A–E หรือเปลี่ยนค่า Seed แล้วกดจัดตารางใหม่ได้ทันที`,
+                            `Stopped during: "${lastStageBeforeCancel.headlineEn}". Adjust policy rules or Seed and run again anytime.`,
+                          )
+                        : tr(
+                            'ระบบหยุดการทำงานของ AI เรียบร้อยแล้ว คุณสามารถปรับเงื่อนไขเสริมหรือค่า Seed แล้วเริ่มจัดตารางใหม่ได้ทันที',
+                            'AI solver stopped cleanly. Adjust your constraints or Seed and try again.',
+                          )
+                    }}
+                  </p>
+                  <p v-if="ws.hasSchedule" class="mt-2 text-[11px] text-amber-800">
+                    {{
+                      tr(
+                        'หมายเหตุ: ตารางเรียนที่เคยจัดสำเร็จไว้ก่อนหน้ายังคงดูได้จากเมนู "แสดงผลตารางเรียน" ด้านซ้าย',
+                        'Note: Your previously completed timetable is still accessible via "Timetable Viewer" in the sidebar.',
+                      )
+                    }}
+                  </p>
+                </div>
+              </div>
+
+              <button type="button" class="btn shrink-0" @click="handleRunSolver">
+                <RotateCcw class="size-4" />
+                <span>{{ tr('เริ่มจัดตารางใหม่', 'Run AI Again') }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             STATE 3: FAILED — Clear Error & Recovery (NO stale export buttons)
+             ================================================================ -->
+        <div v-else-if="status === 'failed'" class="p-5 sm:p-6">
+          <div class="rounded-2xl border border-red-200 bg-red-50 p-5">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+              <div class="flex items-start gap-3">
+                <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-red-600 border border-red-200">
+                  <XCircle class="size-5" />
+                </div>
+                <div>
+                  <h3 class="text-base font-bold text-red-800">
+                    {{ tr('จัดตารางเรียนไม่สำเร็จในรอบนี้', 'Timetable Generation Failed') }}
+                  </h3>
+                  <p class="mt-1 text-xs font-medium text-red-700">{{ errorMessage }}</p>
+                  <p class="mt-1.5 text-[11px] text-red-700">
+                    {{
+                      tr(
+                        'คำแนะนำ: ลองปิดเงื่อนไขเสริมบางข้อที่ซ้อนทับกัน สุ่มค่า Seed ใหม่ หรือตรวจสอบข้อมูลห้องและครูในหน้าตรวจสอบข้อมูล',
+                        'Tip: Try toggling off restrictive optional rules, rolling a new Seed, or checking room/teacher limits in Validate.',
+                      )
+                    }}
+                  </p>
+                </div>
+              </div>
+
+              <button type="button" class="btn shrink-0" @click="handleRunSolver">
+                <RotateCcw class="size-4" />
+                <span>{{ tr('ลองจัดตารางใหม่', 'Retry Solver') }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             STATE 4: COMPLETED RESULT — Clean Summary + Next-Step Footer
+             ================================================================ -->
+        <div v-else-if="showCompletedResult" class="space-y-4 p-5 sm:p-6">
+          <!-- Outcome Banner -->
+          <div
+            class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4"
+            :class="
+              activeAudit.passed
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            "
+          >
+            <div class="flex items-center gap-3">
+              <CheckCircle2 v-if="activeAudit.passed" class="size-6 shrink-0 text-primary-700" />
+              <AlertTriangle v-else class="size-6 shrink-0 text-amber-700" />
+              <div>
+                <p class="text-sm font-bold sm:text-base">
+                  {{
+                    activeAudit.passed
+                      ? tr(
+                          'จัดตารางเรียนสำเร็จ 100% — ผ่านครบทุกข้อ H1–H10 และเงื่อนไขพิเศษ!',
+                          '100% Verified — Passed all H1–H10 and active policy rules!',
+                        )
+                      : tr(
+                          `จัดตารางได้ ${activeAudit.totalScheduled}/${activeAudit.totalRequired} คาบ — พบข้อขัดแย้ง ${activeAudit.totalViolations} รายการ`,
+                          `Scheduled ${activeAudit.totalScheduled}/${activeAudit.totalRequired} periods — ${activeAudit.totalViolations} conflict(s) found`,
+                        )
+                  }}
+                </p>
+                <p class="mt-0.5 text-xs opacity-85">
+                  {{
+                    tr(
+                      `จัดครบ ${activeAudit.totalScheduled} จาก ${activeAudit.totalRequired} คาบ ใช้เวลา ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
+                      `Scheduled ${activeAudit.totalScheduled} of ${activeAudit.totalRequired} periods in ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
+                    )
+                  }}
+                </p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="status-chip bg-white font-mono text-emerald-900 border border-emerald-200">
+                Seed #{{ ws.scheduleResult.seed }}
+              </span>
+              <span class="status-chip bg-white font-mono text-slate-700 border border-slate-200">
+                [{{ (ws.scheduleResult.specialRules || []).join('+') || 'H1–H10' }}]
+              </span>
             </div>
           </div>
 
-          <div v-if="ws.scheduleResult" class="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
-            <button type="button" class="btn-ghost" @click="router.push('/export')">
-              {{ tr('ส่งออก CSV / Excel / PDF', 'Export CSV / Excel / PDF') }}
-            </button>
-            <button type="button" class="btn" @click="router.push('/timetable')">
-              <span>{{ tr('เปิดดูตารางและสถิติ', 'Open Timetable & KPIs') }}</span>
-              <ArrowRight class="size-4" />
-            </button>
+          <!-- 4-Column Crisp KPI Strip -->
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <p class="text-[11px] font-semibold text-slate-500">{{ tr('คาบที่จัดได้', 'Scheduled Periods') }}</p>
+              <p class="mt-1 text-xl font-bold tabular-nums text-primary-700">
+                {{ activeAudit.totalScheduled }}<span class="text-sm font-semibold text-slate-400">/{{ activeAudit.totalRequired }}</span>
+              </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <p class="text-[11px] font-semibold text-slate-500">{{ tr('ข้อขัดแย้งจริง', 'Rule Conflicts') }}</p>
+              <p
+                class="mt-1 text-xl font-bold tabular-nums"
+                :class="activeAudit.totalViolations === 0 ? 'text-primary-700' : 'text-red-600'"
+              >
+                {{ activeAudit.totalViolations }}
+                <span class="text-xs font-semibold text-slate-500">{{ tr('รายการ', '') }}</span>
+              </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <p class="text-[11px] font-semibold text-slate-500">{{ tr('อัตราใช้ห้องเรียน', 'Room Utilization') }}</p>
+              <p class="mt-1 text-xl font-bold tabular-nums text-primary-900">
+                {{ activeAudit.kpi.roomUtilizationPct }}%
+              </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <p class="text-[11px] font-semibold text-slate-500">{{ tr('ภาระสอนครูสูงสุด', 'Max Teacher Load') }}</p>
+              <p class="mt-1 text-xl font-bold tabular-nums text-primary-900">
+                {{ activeAudit.kpi.maxTeacherWeekly }}<span class="text-sm font-semibold text-slate-400">/26</span>
+              </p>
+            </div>
           </div>
+
+          <!-- Unscheduled Items Report if any -->
+          <div
+            v-if="activeAudit.missingPairs.length > 0"
+            class="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800"
+          >
+            <p class="font-bold">
+              {{ tr(`รายการที่จัดไม่ครบ (${activeAudit.missingPairs.length} รายการ)`, `Unscheduled / Incomplete Pairs (${activeAudit.missingPairs.length})`) }}
+            </p>
+            <ul class="mt-1 list-disc space-y-0.5 pl-5">
+              <li v-for="m in activeAudit.missingPairs.slice(0, 10)" :key="`${m.group_id}-${m.subject_id}`">
+                {{ m.group_id }} • {{ m.subject_id }} ({{ m.subject_name }}): {{ m.scheduled }}/{{ m.required }}
+              </li>
+            </ul>
+          </div>
+
+          <!-- Next-Step Footer (Strictly visible ONLY in Completed State) -->
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+            <p class="text-xs text-slate-600">
+              {{
+                tr(
+                  'พร้อมตรวจสอบตารางรายกลุ่ม ครู ห้องเรียน ปรับย้ายคาบ หรือส่งออกเอกสารแล้ว',
+                  'Ready to inspect group/teacher/room schedules, fine-tune slots, or export official files.',
+                )
+              }}
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" class="btn-ghost" @click="router.push('/export')">
+                <Download class="size-4" />
+                <span>{{ tr('ส่งออก CSV / Excel / PDF', 'Export CSV / Excel / PDF') }}</span>
+              </button>
+              <button type="button" class="btn" @click="router.push('/timetable')">
+                <span>{{ tr('เปิดดูตารางและสถิติ', 'Open Timetable & KPIs') }}</span>
+                <ArrowRight class="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             STATE 5: INITIAL IDLE — Informative 6-Step Preview (Zero Blank Void)
+             ================================================================ -->
+        <div v-else class="p-5 sm:p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+            <p class="text-xs font-bold text-slate-700">
+              {{ tr('สิ่งที่ AI จะดำเนินการเมื่อคุณกด "เริ่มจัดตารางเรียน AI"', 'What the AI will do when you start') }}
+            </p>
+            <span class="text-[11px] text-slate-500">
+              {{ tr('ทำงานอัตโนมัติ 6 ขั้นตอน พร้อมแสดงสถานะสดทุกวินาที', '6 automated stages with live progress visibility') }}
+            </span>
+          </div>
+
+          <ol class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <li
+              v-for="stage in AI_PIPELINE_STAGES"
+              :key="stage.id"
+              class="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+            >
+              <span class="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary-50 font-mono text-[11px] font-bold text-primary-700">
+                {{ stage.order }}
+              </span>
+              <div class="min-w-0">
+                <p class="font-bold text-slate-800">{{ tr(stage.titleTh, stage.titleEn) }}</p>
+                <p class="mt-0.5 text-[11px] leading-relaxed text-slate-600">
+                  {{ tr(stage.descTh, stage.descEn) }}
+                </p>
+              </div>
+            </li>
+          </ol>
         </div>
       </section>
 
-      <!-- Performance Comparison + Processing Log -->
-      <section v-if="ws.scheduleResult" class="mt-5 grid gap-5 xl:grid-cols-2">
+      <!-- Performance Comparison + Processing Log (ONLY shown when Completed) -->
+      <section v-if="showCompletedResult" class="mt-5 grid gap-5 xl:grid-cols-2">
         <!-- Basic vs AI Comparison Table -->
         <div class="card">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -605,7 +1121,7 @@ async function handleRunBackendBenchmark() {
                   <td class="px-3 py-2 text-center tabular-nums">
                     {{ baseline.scheduled }} / {{ baseline.totalRequired }}
                   </td>
-                  <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
+                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
                     {{ baseline.aiScheduled ?? activeAudit.totalScheduled }} / {{ baseline.totalRequired }}
                   </td>
                 </tr>
@@ -614,22 +1130,22 @@ async function handleRunBackendBenchmark() {
                   <td class="px-3 py-2 text-center font-bold tabular-nums text-red-600">
                     {{ baseline.unscheduled }}
                   </td>
-                  <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
+                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
                     {{ Math.max(0, baseline.totalRequired - (baseline.aiScheduled ?? activeAudit.totalScheduled)) }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('จำนวนข้อขัดแย้ง (H1–H10 + A–E)', 'Constraint Violations') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums text-amber-700">{{ baseline.violations }}</td>
-                  <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
+                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
                     {{ baseline.aiViolations ?? activeAudit.totalViolations }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('เวลาคำนวณ', 'Runtime') }}</td>
-                  <td class="px-3 py-2 text-center tabular-nums">{{ baseline.durationMs }} ms</td>
-                  <td class="bg-emerald-50/40 px-3 py-2 text-center font-bold tabular-nums">
-                    {{ baseline.aiDurationMs ?? ws.scheduleResult.durationMs }} ms
+                  <td class="px-3 py-2 text-center tabular-nums">{{ formatDurationLabel(baseline.durationMs, lang) }}</td>
+                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums">
+                    {{ formatDurationLabel(baseline.aiDurationMs ?? ws.scheduleResult.durationMs, lang) }}
                   </td>
                 </tr>
               </tbody>
@@ -644,46 +1160,55 @@ async function handleRunBackendBenchmark() {
             }}
           </p>
           <p v-else class="mt-4 rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
-            {{ tr('กดปุ่ม "เปรียบเทียบประสิทธิภาพ" ด้านบนเพื่อเทียบผลลัพธ์ระหว่างการจัดแบบพื้นฐานกับระบบ AI บนชุดข้อมูลเดียวกัน', 'Click "Run Comparison" above to compare basic scheduling vs the AI engine on the exact same dataset & seed.') }}
+            {{
+              tr(
+                'กดปุ่ม "เปรียบเทียบประสิทธิภาพ" ด้านบนเพื่อเทียบผลลัพธ์ระหว่างการจัดแบบพื้นฐานกับระบบ AI บนชุดข้อมูลเดียวกัน',
+                'Click "Run Comparison" above to compare basic scheduling vs the AI engine on the exact same dataset & seed.',
+              )
+            }}
           </p>
         </div>
 
-        <!-- Processing Steps Summary -->
-        <div v-if="ws.scheduleResult.agentTrace?.length" class="card">
+        <!-- Localized Step-by-Step AI Processing Summary -->
+        <div v-if="localizedAgentTrace.length" class="card">
           <div class="flex items-center gap-2.5">
             <div class="icon-tile"><Bot class="size-5" /></div>
             <div>
               <p class="section-label">{{ tr('ขั้นตอนการทำงานของระบบจัดตาราง', 'SCHEDULER EXECUTION LOG') }}</p>
               <h2 class="mt-0.5 text-base font-bold">
-                {{ tr('สรุปลำดับขั้นตอนการประมวลผล', 'Step-by-Step Processing Summary') }}
+                {{ tr('สรุปลำดับขั้นตอนที่ AI ดำเนินการในรอบนี้', 'Step-by-Step AI Processing Summary') }}
               </h2>
             </div>
           </div>
 
           <ol class="mt-4 space-y-2.5">
             <li
-              v-for="(step, idx) in ws.scheduleResult.agentTrace"
+              v-for="(step, idx) in localizedAgentTrace"
               :key="idx"
               class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
             >
               <div class="flex items-center justify-between gap-2">
                 <p class="font-bold text-primary-900">
-                  {{ step.roleTh ? tr(step.roleTh, step.roleEn) : `${idx + 1}. ${step.agent}` }}
+                  {{ tr(step.titleTh, step.titleEn) }}
                 </p>
-                <span class="font-mono text-[11px] text-slate-500">
-                  {{ step.durationMs !== undefined ? `${step.durationMs} ms` : step.status || '' }}
+                <span class="shrink-0 font-mono text-[11px] tabular-nums text-slate-500">
+                  {{
+                    step.durationMs !== undefined
+                      ? formatDurationLabel(step.durationMs, lang)
+                      : step.status || ''
+                  }}
                 </span>
               </div>
-              <p class="mt-1 text-slate-600">
-                {{ step.summaryTh ? tr(step.summaryTh, step.summaryEn) : step.summary }}
+              <p class="mt-1 leading-relaxed text-slate-600">
+                {{ tr(step.summaryTh, step.summaryEn) }}
               </p>
             </li>
           </ol>
         </div>
       </section>
 
-      <!-- Independent Post-Schedule Validation Audit Table (H1–H10 + A–E) -->
-      <section v-if="activeAudit" class="card mt-5">
+      <!-- Independent Post-Schedule Validation Audit Table (ONLY shown when Completed) -->
+      <section v-if="showCompletedResult" class="card mt-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p class="section-label">{{ tr('ผลการตรวจสอบความถูกต้องของตารางเรียน', 'TIMETABLE VERIFICATION REPORT') }}</p>
@@ -708,11 +1233,11 @@ async function handleRunBackendBenchmark() {
             v-for="item in [...activeAudit.hardSummary, ...activeAudit.specialSummary.filter((s) => s.active)]"
             :key="item.code"
             class="flex items-start justify-between gap-2 rounded-xl border p-3 text-xs"
-            :class="item.passed ? 'border-emerald-200 bg-emerald-50/35' : 'border-red-300 bg-red-50/60'"
+            :class="item.passed ? 'border-emerald-200 bg-emerald-50' : 'border-red-300 bg-red-50'"
           >
             <div class="min-w-0">
               <p class="font-bold text-slate-800">
-                <span class="mr-1.5 rounded bg-white px-1.5 py-0.5 font-mono text-primary-700 border border-slate-200">
+                <span class="mr-1.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-primary-700">
                   {{ item.code }}
                 </span>
                 {{ tr(item.titleTh, item.titleEn) }}
@@ -759,3 +1284,67 @@ async function handleRunBackendBenchmark() {
     <ActionModal ref="modalRef" />
   </div>
 </template>
+
+<style scoped>
+.ai-live-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background-color: #059669;
+  box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.55);
+  animation: ai-pulse-ring 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.ai-icon-pulse {
+  animation: ai-soft-breathe 2s ease-in-out infinite;
+}
+
+@keyframes ai-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 9px rgba(5, 150, 105, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(5, 150, 105, 0);
+  }
+}
+
+@keyframes ai-soft-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+:global(:root[data-theme="dark"]) .ai-live-dot {
+  background-color: #34d399;
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
+}
+
+:global(:root[data-theme="dark"]) .ai-step-done {
+  background-color: #162622;
+}
+
+:global(:root[data-theme="dark"]) .ai-step-active {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: #34d399;
+}
+
+:global(:root[data-theme="dark"]) .ai-timer-pill {
+  background-color: #13201d;
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #e2e8f0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-live-dot,
+  .ai-icon-pulse {
+    animation: none;
+  }
+}
+</style>
