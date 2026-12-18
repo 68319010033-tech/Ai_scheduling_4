@@ -73,24 +73,19 @@ function readSavedSchedules() {
 }
 
 function writeSavedSchedules(list) {
-  const trimmed = list.slice(0, 15)
-  try {
-    localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(trimmed))
-    return true
-  } catch {
-    // Fallback: strip optional logo data URLs from older snapshots if storage is near quota
+  const trimmed = list.slice(0, 50)
+  for (let count = trimmed.length; count >= 1; count -= 1) {
+    const slice = trimmed.slice(0, count).map((snap, idx) =>
+      idx === 0 ? snap : { ...snap, meta: { ...(snap.meta || {}), logoDataUrl: '' } },
+    )
     try {
-      const compact = trimmed.map((snap, idx) =>
-        idx === 0
-          ? snap
-          : { ...snap, meta: { ...(snap.meta || {}), logoDataUrl: '' } },
-      )
-      localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(compact))
+      localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(slice))
       return true
     } catch {
-      return false
+      /* trim oldest snapshot and retry */
     }
   }
+  return false
 }
 
 function readSplitBreaks() {
@@ -140,12 +135,19 @@ function readSavedDatasetsLocal() {
 }
 
 function writeSavedDatasetsLocal(list) {
-  try {
-    localStorage.setItem(SAVED_DATASETS_KEY, JSON.stringify(list.slice(0, 12)))
-    return true
-  } catch {
-    return false
+  const trimmed = list.slice(0, 50)
+  for (let count = trimmed.length; count >= 1; count -= 1) {
+    const slice = trimmed.slice(0, count).map((rec, idx) =>
+      idx === 0 ? rec : { ...rec, meta: { ...(rec.meta || {}), logoDataUrl: '' } },
+    )
+    try {
+      localStorage.setItem(SAVED_DATASETS_KEY, JSON.stringify(slice))
+      return true
+    } catch {
+      /* trim oldest snapshot and retry */
+    }
   }
+  return false
 }
 
 /**
@@ -423,7 +425,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       cleansingLog: [...cleansingLog.value],
       meta: { ...meta.value },
     }
-    savedDatasetsLocal.value = [record, ...savedDatasetsLocal.value].slice(0, 12)
+    savedDatasetsLocal.value = [record, ...savedDatasetsLocal.value].slice(0, 50)
     writeSavedDatasetsLocal(savedDatasetsLocal.value)
     backendDatasetName.value = dsName
     return record
@@ -759,7 +761,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       datasets: cloneDatasets(datasets.value),
       result: JSON.parse(JSON.stringify(scheduleResult.value)),
     }
-    savedSchedules.value = [snapshot, ...savedSchedules.value].slice(0, 15)
+    savedSchedules.value = [snapshot, ...savedSchedules.value].slice(0, 50)
     writeSavedSchedules(savedSchedules.value)
     return snapshot
   }

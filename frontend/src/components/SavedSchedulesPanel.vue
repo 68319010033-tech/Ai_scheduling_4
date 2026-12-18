@@ -1,12 +1,16 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
+  ArrowRight,
   BookmarkPlus,
+  CheckCircle2,
   Download,
   FolderClock,
   FolderOpen,
   HardDriveUpload,
+  Search,
   Trash2,
+  X,
 } from 'lucide-vue-next'
 import { triggerBlobDownload } from '../lib/csv'
 import { lang, tr } from '../lib/preferences'
@@ -15,12 +19,32 @@ import { useWorkspaceStore } from '../stores/workspace'
 const emit = defineEmits(['loaded'])
 
 const ws = useWorkspaceStore()
+
 const rootRef = ref(null)
 const nameInputRef = ref(null)
 const fileInputRef = ref(null)
+const libraryDialogRef = ref(null)
+const searchInputRef = ref(null)
 const modalRef = ref(null)
 
 const snapshotName = ref('')
+const savedNotice = ref('')
+const searchQuery = ref('')
+
+const recentItems = computed(() => (ws.savedSchedules || []).slice(0, 2))
+
+const filteredSchedules = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  const list = ws.savedSchedules || []
+  if (!q) return list
+  return list.filter((snap) => {
+    const seedText = snap.result?.seed !== undefined ? `seed ${snap.result.seed}` : ''
+    return (
+      String(snap.name || '').toLowerCase().includes(q) ||
+      seedText.includes(q)
+    )
+  })
+})
 
 function formatSavedTime(iso) {
   if (!iso) return ''
@@ -47,7 +71,31 @@ function makeSafeFileSlug(name) {
   )
 }
 
-async function handleSaveCurrent() {
+function openLibraryModal() {
+  searchQuery.value = ''
+  nextTick(() => {
+    if (libraryDialogRef.value && !libraryDialogRef.value.open) {
+      libraryDialogRef.value.showModal()
+    }
+    if ((ws.savedSchedules || []).length > 3) {
+      searchInputRef.value?.focus()
+    }
+  })
+}
+
+function closeLibraryModal() {
+  if (libraryDialogRef.value?.open) {
+    libraryDialogRef.value.close()
+  }
+}
+
+function onLibraryBackdropClick(event) {
+  if (event.target === libraryDialogRef.value) {
+    closeLibraryModal()
+  }
+}
+
+function handleSaveCurrent() {
   if (!ws.hasSchedule) return
   const defaultLabel = tr(
     `${ws.meta.termTh || 'ตารางเรียน'} (Seed #${ws.scheduleResult.seed})`,
@@ -56,13 +104,7 @@ async function handleSaveCurrent() {
   const label = snapshotName.value.trim() || defaultLabel
   ws.saveCurrentSchedule(label)
   snapshotName.value = ''
-  await modalRef.value?.notify(
-    tr(
-      `บันทึกชุดตารางเรียน "${label}" เรียบร้อยแล้ว สามารถกลับมาเปิดใช้งานหรือส่งออกไฟล์ได้ทุกเมื่อ`,
-      `Saved timetable set "${label}". You can reload or export it anytime.`,
-    ),
-    { title: tr('บันทึกชุดตารางสำเร็จ', 'Timetable Set Saved'), tone: 'primary' },
-  )
+  savedNotice.value = label
 }
 
 function handleExportCurrentJson() {
@@ -119,6 +161,8 @@ async function handleImportJson(event) {
     if (!ok) return
 
     ws.importWorkspacePayload(parsed)
+    savedNotice.value = ''
+    closeLibraryModal()
     emit('loaded')
     await modalRef.value?.notify(
       tr(`นำเข้าชุดตารางจาก "${file.name}" เรียบร้อยแล้ว`, `Imported timetable set from "${file.name}".`),
@@ -141,11 +185,13 @@ async function handleLoadSaved(snap) {
       `ต้องการเปิดใช้งานชุดตารางเรียน "${snap.name}" หรือไม่? (ตารางและข้อมูลปัจจุบันบนหน้าจอจะถูกสลับไปใช้ชุดที่เลือก)`,
       `Load saved timetable set "${snap.name}"? (Current on-screen timetable and datasets will switch to this set.)`,
     ),
-    tr('เปิดใช้งาน', 'Load Set'),
+    tr('เปิดใช้งาน', 'Open Set'),
     { title: tr('ยืนยันการเปิดชุดตารางที่บันทึกไว้', 'Confirm Load Timetable Set') },
   )
   if (!ok) return
   ws.loadSavedSchedule(snap.id)
+  savedNotice.value = ''
+  closeLibraryModal()
   emit('loaded')
 }
 
@@ -167,51 +213,74 @@ function focusSaveInput() {
   })
 }
 
-defineExpose({ focusSaveInput })
+watch(
+  () => ws.scheduleResult,
+  () => {
+    savedNotice.value = ''
+  },
+)
+
+defineExpose({ focusSaveInput, openLibraryModal })
 </script>
 
 <template>
-  <section ref="rootRef" class="card">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-      <div class="flex items-start gap-3">
+  <section ref="rootRef" class="card space-y-3.5">
+    <!-- Compact Header + Library & File Controls -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
         <div class="icon-tile">
           <FolderClock class="size-5" />
         </div>
         <div>
-          <p class="section-label">{{ tr('บันทึกชุดข้อมูลตารางเรียน', 'SAVED TIMETABLE SETS') }}</p>
-          <h2 class="mt-0.5 text-base font-bold">
-            {{ tr('บันทึกและเรียกใช้ชุดตารางเรียนสำหรับนำไปใช้งานต่อ', 'Save, Reuse & Export Timetable Sets') }}
+          <h2 class="text-base font-bold text-slate-800">
+            {{ tr('บันทึกชุดตารางเรียนนี้ไว้ใช้งานต่อหรือไม่?', 'Save this timetable set for later?') }}
           </h2>
-          <p class="mt-0.5 text-xs text-slate-600">
+          <p class="text-xs text-slate-500">
             {{
               tr(
-                'เก็บครบทั้งตารางเรียนปัจจุบัน การย้ายคาบ การตัดแบ่ง/รวมคาบ โลโก้ และข้อมูลทั้ง 7 ตาราง เพื่อกลับมาเปิดแก้ไขหรือส่งออกใหม่ได้ทันที',
-                'Saves the full schedule, manual moves, split/merge layout, institution logo, and all 7 datasets for instant reuse or sharing.',
+                'เก็บครบทั้งตาราง การย้ายคาบ การตัดแบ่ง/รวมคาบ โลโก้ และข้อมูลทั้ง 7 ตาราง',
+                'Saves the schedule, manual moves, split/merge layout, logo, and all 7 datasets.',
               )
             }}
           </p>
         </div>
       </div>
 
-      <!-- Portable JSON Export / Import (mirrors WorkspaceBackup) -->
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+          :class="ws.savedSchedules.length > 0 ? 'border-emerald-300 bg-emerald-50 text-primary-900' : ''"
+          @click="openLibraryModal"
+        >
+          <FolderOpen class="size-3.5 text-primary-700" />
+          <span>{{ tr('ชุดที่บันทึกไว้', 'Saved Library') }}</span>
+          <span class="rounded-full bg-primary-700 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+            {{ ws.savedSchedules.length }}
+          </span>
+        </button>
+
         <button
           v-if="ws.hasSchedule"
           type="button"
           class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+          :title="tr('บันทึกชุดตารางปัจจุบันเป็นไฟล์ .json', 'Download current timetable as .json')"
           @click="handleExportCurrentJson"
         >
           <Download class="size-3.5" />
-          <span>{{ tr('บันทึกเป็นไฟล์ (.json)', 'Save File (.json)') }}</span>
+          <span>{{ tr('บันทึก .json', 'Save .json') }}</span>
         </button>
+
         <button
           type="button"
           class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+          :title="tr('เปิดชุดตารางเรียนจากไฟล์ .json', 'Open timetable from .json file')"
           @click="openFilePicker"
         >
           <HardDriveUpload class="size-3.5" />
-          <span>{{ tr('เปิดจากไฟล์ (.json)', 'Open File (.json)') }}</span>
+          <span>{{ tr('เปิด .json', 'Open .json') }}</span>
         </button>
+
         <input
           ref="fileInputRef"
           type="file"
@@ -222,112 +291,235 @@ defineExpose({ focusSaveInput })
       </div>
     </div>
 
-    <!-- Save Current Timetable Form -->
+    <!-- Single-Row Save Form (Fixed height, zero nesting) -->
     <form
       v-if="ws.hasSchedule"
-      class="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/45 p-3"
+      class="flex flex-wrap items-center gap-2"
       @submit.prevent="handleSaveCurrent"
     >
       <input
         ref="nameInputRef"
         v-model="snapshotName"
         type="text"
-        class="min-w-[220px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+        class="min-w-[220px] flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm"
         :placeholder="
           tr(
-            'ตั้งชื่อชุดตารางเรียน (เช่น ภาคเรียนที่ 1/2569 ฉบับปรับย้ายแล้ว)',
+            'ตั้งชื่อชุดตารางเรียน เช่น ภาคเรียนที่ 1/2569 ฉบับปรับย้ายแล้ว',
             'Name this timetable set (e.g. Semester 1/2026 Final)',
           )
         "
       />
-      <button type="submit" class="btn min-h-9 rounded-xl px-4 py-2 text-xs">
+      <button type="submit" class="btn min-h-10 rounded-xl px-5 text-xs">
         <BookmarkPlus class="size-4" />
-        <span>{{ tr('บันทึกชุดตารางนี้', 'Save Current Set') }}</span>
+        <span>{{ tr('บันทึกชุดตาราง', 'Save Set') }}</span>
       </button>
     </form>
 
-    <!-- Saved Timetable Sets List -->
-    <div class="mt-4">
-      <div class="flex items-center justify-between gap-2">
-        <p class="text-xs font-bold text-slate-700">
-          {{
-            tr(
-              `ชุดตารางเรียนที่บันทึกไว้ในเครื่อง (${ws.savedSchedules.length})`,
-              `Saved Timetable Sets (${ws.savedSchedules.length})`,
-            )
-          }}
-        </p>
-      </div>
-
-      <div
-        v-if="ws.savedSchedules.length === 0"
-        class="mt-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-5 text-center text-xs text-slate-500"
-      >
+    <!-- Instant Save Confirmation -->
+    <div
+      v-if="savedNotice"
+      role="status"
+      class="flex items-center gap-1.5 text-xs font-semibold text-primary-700"
+    >
+      <CheckCircle2 class="size-4 shrink-0" />
+      <span>
         {{
           tr(
-            'ยังไม่มีชุดตารางเรียนที่บันทึกไว้ — ตั้งชื่อด้านบนแล้วกด "บันทึกชุดตารางนี้" หรือเปิดจากไฟล์ .json ที่เคยบันทึกไว้',
-            'No saved timetable sets yet — name your current timetable above and click "Save Current Set", or open a previously exported .json file.',
+            `บันทึกชุดตาราง "${savedNotice}" เรียบร้อยแล้ว`,
+            `Saved timetable set "${savedNotice}".`,
           )
         }}
+      </span>
+    </div>
+
+    <!-- Compact 1-Line Recent Strip (Constant height even with 100+ saves) -->
+    <div
+      v-if="ws.savedSchedules.length > 0"
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs"
+    >
+      <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span class="font-semibold text-slate-500">{{ tr('บันทึกล่าสุด:', 'Recent:') }}</span>
+        <button
+          v-for="snap in recentItems"
+          :key="snap.id"
+          type="button"
+          class="inline-flex max-w-[240px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-900"
+          :title="tr(`คลิกเพื่อเปิดใช้ ${snap.name}`, `Click to load ${snap.name}`)"
+          @click="handleLoadSaved(snap)"
+        >
+          <FolderOpen class="size-3 shrink-0 text-primary-700" />
+          <span class="truncate">{{ snap.name }}</span>
+        </button>
       </div>
 
-      <div v-else class="mt-2.5 grid gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-        <div
-          v-for="snap in ws.savedSchedules"
-          :key="snap.id"
-          class="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 transition-colors hover:border-emerald-300"
-        >
-          <div class="min-w-0">
-            <p class="truncate text-sm font-bold text-slate-800" :title="snap.name">
-              {{ snap.name }}
-            </p>
-            <p class="mt-0.5 text-[11px] text-slate-500">
-              {{ formatSavedTime(snap.savedAt) }}
-            </p>
-            <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
-              <span class="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">
-                {{ tr(`${snap.result?.entries?.length || 0} คาบ`, `${snap.result?.entries?.length || 0} periods`) }}
-              </span>
-              <span class="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">
-                {{ tr(`${snap.datasets?.student_group?.length || 0} กลุ่ม`, `${snap.datasets?.student_group?.length || 0} groups`) }}
-              </span>
-              <span class="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-slate-600">
-                Seed #{{ snap.result?.seed ?? '-' }}
-              </span>
+      <button
+        type="button"
+        class="inline-flex shrink-0 cursor-pointer items-center gap-1 font-semibold text-primary-700 hover:underline"
+        @click="openLibraryModal"
+      >
+        <span>
+          {{
+            tr(
+              `เปิดดูและจัดการทั้งหมด (${ws.savedSchedules.length})`,
+              `Browse & manage all (${ws.savedSchedules.length})`,
+            )
+          }}
+        </span>
+        <ArrowRight class="size-3.5" />
+      </button>
+    </div>
+
+    <!-- Searchable Saved Timetables Library Modal (Scales smoothly to 100+ saves) -->
+    <dialog
+      ref="libraryDialogRef"
+      class="m-auto w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/60"
+      @cancel.prevent="closeLibraryModal"
+      @click="onLibraryBackdropClick"
+    >
+      <div class="flex max-h-[85dvh] flex-col">
+        <!-- Sticky Header -->
+        <div class="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+          <div class="flex items-center gap-2.5">
+            <div class="icon-tile !size-9">
+              <FolderClock class="size-4.5" />
+            </div>
+            <div>
+              <h2 class="text-base font-bold text-slate-800">
+                {{ tr('ชุดตารางเรียนที่บันทึกไว้ทั้งหมด', 'Saved Timetables Library') }}
+                <span class="ml-1 font-normal tabular-nums text-slate-500">({{ ws.savedSchedules.length }})</span>
+              </h2>
+              <p class="text-xs text-slate-500">
+                {{ tr('ค้นหา เปิดใช้งาน ดาวน์โหลด หรือลบชุดตารางเรียนที่บันทึกไว้', 'Search, load, export, or remove any saved timetable set.') }}
+              </p>
             </div>
           </div>
+          <button
+            type="button"
+            class="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            :aria-label="tr('ปิดหน้าต่าง', 'Close dialog')"
+            @click="closeLibraryModal"
+          >
+            <X class="size-5" />
+          </button>
+        </div>
 
-          <div class="flex items-center justify-between gap-1.5 border-t border-slate-100 pt-2.5">
+        <!-- Sticky Search Bar -->
+        <div v-if="ws.savedSchedules.length > 0" class="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
+          <div class="relative min-w-[200px] flex-1">
+            <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="text"
+              class="w-full rounded-xl border border-slate-300 bg-white py-1.5 pl-9 pr-8 text-xs"
+              :placeholder="tr('ค้นหาชื่อชุดตาราง หรือเลข Seed...', 'Search timetable name or seed...')"
+            />
             <button
+              v-if="searchQuery"
               type="button"
-              class="btn-ghost min-h-8 flex-1 rounded-lg px-2.5 py-1 text-xs"
-              @click="handleLoadSaved(snap)"
+              class="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-600"
+              :aria-label="tr('ล้างคำค้นหา', 'Clear search')"
+              @click="searchQuery = ''"
             >
-              <FolderOpen class="size-3.5 text-primary-700" />
-              <span>{{ tr('เปิดใช้งาน', 'Open') }}</span>
-            </button>
-            <button
-              type="button"
-              class="btn-ghost min-h-8 rounded-lg px-2.5 py-1 text-xs"
-              :title="tr('ดาวน์โหลดชุดตารางนี้เป็นไฟล์ .json', 'Download this set as .json')"
-              :aria-label="tr('ดาวน์โหลดชุดตารางเป็นไฟล์ JSON', 'Download timetable JSON')"
-              @click="handleExportSavedJson(snap)"
-            >
-              <Download class="size-3.5" />
-            </button>
-            <button
-              type="button"
-              class="inline-flex min-h-8 cursor-pointer items-center justify-center rounded-lg border border-transparent px-2 py-1 text-slate-400 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-              :title="tr('ลบชุดที่บันทึก', 'Delete saved set')"
-              :aria-label="tr('ลบชุดที่บันทึก', 'Delete saved set')"
-              @click="handleDeleteSaved(snap)"
-            >
-              <Trash2 class="size-3.5" />
+              <X class="size-3.5" />
             </button>
           </div>
+
+          <span class="text-[11px] font-medium tabular-nums text-slate-500">
+            {{ tr(`แสดง ${filteredSchedules.length}/${ws.savedSchedules.length}`, `${filteredSchedules.length}/${ws.savedSchedules.length}`) }}
+          </span>
+        </div>
+
+        <!-- Scrollable Compact Row List -->
+        <div class="flex-1 overflow-y-auto">
+          <div v-if="ws.savedSchedules.length === 0" class="px-6 py-12 text-center">
+            <p class="text-sm font-semibold text-slate-700">
+              {{ tr('ยังไม่มีชุดตารางเรียนที่บันทึกไว้', 'No saved timetable sets yet') }}
+            </p>
+            <p class="mt-1 text-xs text-slate-500">
+              {{ tr('ตั้งชื่อชุดตารางในหน้าแสดงผลตารางเรียนแล้วกดบันทึก หรือเปิดจากไฟล์ .json ได้เลย', 'Name and save your timetable on the Timetable screen, or open a .json file.') }}
+            </p>
+          </div>
+
+          <div v-else-if="filteredSchedules.length === 0" class="px-6 py-10 text-center">
+            <p class="text-sm font-semibold text-slate-700">
+              {{ tr(`ไม่พบชุดตารางที่ตรงกับ "${searchQuery}"`, `No timetables match "${searchQuery}"`) }}
+            </p>
+            <button
+              type="button"
+              class="mt-2 cursor-pointer text-xs font-semibold text-primary-700 hover:underline"
+              @click="searchQuery = ''"
+            >
+              {{ tr('ล้างคำค้นหา', 'Clear search') }}
+            </button>
+          </div>
+
+          <ul v-else class="divide-y divide-slate-100">
+            <li
+              v-for="snap in filteredSchedules"
+              :key="snap.id"
+              class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-slate-50"
+            >
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-semibold text-slate-800" :title="snap.name">
+                  {{ snap.name }}
+                </p>
+                <p class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
+                  <span>{{ formatSavedTime(snap.savedAt) }}</span>
+                  <span>• {{ tr(`${snap.result?.entries?.length || 0} คาบ`, `${snap.result?.entries?.length || 0} periods`) }}</span>
+                  <span>• {{ tr(`${snap.datasets?.student_group?.length || 0} กลุ่ม`, `${snap.datasets?.student_group?.length || 0} groups`) }}</span>
+                  <span class="font-mono">• Seed #{{ snap.result?.seed ?? '-' }}</span>
+                </p>
+              </div>
+
+              <div class="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  class="btn-ghost min-h-8 rounded-lg px-3 py-1 text-xs"
+                  @click="handleLoadSaved(snap)"
+                >
+                  <FolderOpen class="size-3.5 text-primary-700" />
+                  <span>{{ tr('เปิดใช้งาน', 'Open') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn-ghost min-h-8 rounded-lg px-2 py-1 text-xs"
+                  :title="tr('ดาวน์โหลดเป็นไฟล์ .json', 'Export as .json')"
+                  :aria-label="tr('ดาวน์โหลดชุดตารางเป็นไฟล์ JSON', 'Export timetable JSON')"
+                  @click="handleExportSavedJson(snap)"
+                >
+                  <Download class="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex min-h-8 cursor-pointer items-center justify-center rounded-lg border border-transparent px-2 py-1 text-slate-400 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  :title="tr('ลบชุดที่บันทึก', 'Delete saved set')"
+                  :aria-label="tr('ลบชุดที่บันทึก', 'Delete saved set')"
+                  @click="handleDeleteSaved(snap)"
+                >
+                  <Trash2 class="size-3.5" />
+                </button>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <!-- Sticky Footer -->
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-3">
+          <button
+            type="button"
+            class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+            @click="openFilePicker"
+          >
+            <HardDriveUpload class="size-3.5" />
+            <span>{{ tr('เปิดจากไฟล์ (.json)', 'Open from File (.json)') }}</span>
+          </button>
+          <button type="button" class="btn min-h-9 rounded-xl px-5 text-xs" @click="closeLibraryModal">
+            {{ tr('ปิดหน้าต่าง', 'Close') }}
+          </button>
         </div>
       </div>
-    </div>
+    </dialog>
 
     <ActionModal ref="modalRef" />
   </section>
