@@ -24,6 +24,7 @@ import TimetableGrid from '../components/TimetableGrid.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { triggerBlobDownload } from '../lib/csv'
 import { lang, tr } from '../lib/preferences'
+import { getSolverStatusMeta } from '../lib/solverProgress'
 import {
   buildEntitySubjectSummary,
   formatCustomConstraintLabel,
@@ -55,6 +56,9 @@ const savedPanelRef = ref(null)
 const modalRef = ref(null)
 
 const kpi = computed(() => ws.liveAudit?.kpi || null)
+const solverStatusMeta = computed(() =>
+  getSolverStatusMeta(ws.scheduleResult?.solverStatus, { audit: ws.liveAudit }),
+)
 const allEntities = computed(() => getEntitiesByMode(ws.datasets, mode.value))
 
 const secondaryOptions = computed(() => {
@@ -395,12 +399,27 @@ async function handleExportPng() {
           >
             {{ kpi.maxGroupDaily }}<span class="text-base font-semibold text-slate-400">/8</span>
           </p>
-          <p class="mt-1 text-xs text-slate-500">
-            {{
-              ws.liveAudit?.passed
-                ? tr('ตรวจสอบ H1–H10 ผ่านครบ 100%', 'H1–H10 Live Audit: 100% Pass')
-                : tr(`พบข้อขัดแย้ง ${ws.liveAudit?.totalViolations || 0} รายการ`, `${ws.liveAudit?.totalViolations || 0} violation(s)`)
-            }}
+          <p class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+            <span
+              class="rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold"
+              :class="
+                solverStatusMeta.tone === 'emerald'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : solverStatusMeta.tone === 'amber'
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : 'border-red-200 bg-red-50 text-red-700'
+              "
+              :title="tr(solverStatusMeta.descTh, solverStatusMeta.descEn)"
+            >
+              {{ solverStatusMeta.code }}
+            </span>
+            <span>
+              {{
+                ws.liveAudit?.passed
+                  ? tr('ตรวจ H1–H10 ผ่านครบ 100%', 'H1–H10 Live Audit: 100% Pass')
+                  : tr(`พบข้อขัดแย้ง ${ws.liveAudit?.totalViolations || 0} รายการ`, `${ws.liveAudit?.totalViolations || 0} violation(s)`)
+              }}
+            </span>
           </p>
         </div>
       </section>

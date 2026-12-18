@@ -33,12 +33,14 @@ import {
   describeProgressEvent,
   formatDurationLabel,
   formatElapsedClock,
+  getSolverStatusMeta,
   localizeAgentTraceStep,
 } from '../lib/solverProgress'
 import {
   analyzeScheduleFeasibility,
   buildSchedulingErrorReport,
   getRuleDisplayName,
+  previewRuleCompatibility,
 } from '../lib/scheduleDiagnostics'
 import { generateScheduleRequest, runLiveBackendBenchmark } from '../services/schedulerService'
 import { useAuth } from '../stores/auth'
@@ -61,6 +63,7 @@ const runningBenchmark = ref(false)
 const errorMessage = ref('')
 const lastFailedResult = ref(null)
 const lastStageBeforeCancel = ref(null)
+const activeRunMode = ref('backend') // 'backend' | 'local'
 
 const showAllHardRules = ref(false)
 const showCustomEditor = ref(false)
@@ -96,9 +99,32 @@ const localizedAgentTrace = computed(() =>
   (ws.scheduleResult?.agentTrace || []).map((step, idx) => localizeAgentTraceStep(step, idx)),
 )
 
+const completedSolverStatus = computed(() =>
+  getSolverStatusMeta(ws.scheduleResult?.solverStatus, { audit: activeAudit.value }),
+)
+
+const failedSolverStatus = computed(() =>
+  getSolverStatusMeta(lastFailedResult.value?.solverStatus, {
+    audit: lastFailedResult.value?.audit || null,
+    errorMessage: errorMessage.value,
+  }),
+)
+
 const livePrecheckIssues = computed(() => {
   if (!ws.isReadyToGenerate) return []
   return analyzeScheduleFeasibility({
+    datasets: ws.datasets,
+    specialRules: ws.specialRules,
+    customConstraints: ws.customConstraints,
+  })
+})
+
+const precheckErrors = computed(() => livePrecheckIssues.value.filter((i) => i.severity === 'error'))
+const precheckWarnings = computed(() => livePrecheckIssues.value.filter((i) => i.severity !== 'error'))
+
+const ruleCompat = computed(() => {
+  if (!ws.isReadyToGenerate) return {}
+  return previewRuleCompatibility({
     datasets: ws.datasets,
     specialRules: ws.specialRules,
     customConstraints: ws.customConstraints,
@@ -209,8 +235,9 @@ function handleCancelRun() {
   }
 }
 
-async function handleRunSolver() {
+async function handleRunSolver(options = {}) {
   if (!ws.isReadyToGenerate || status.value === 'running') return
+  const forceLocal = Boolean(options && typeof options === 'object' && options.forceLocal === true)
 
   const effectiveSeed =
     ws.seedMode === 'fixed'
@@ -219,6 +246,8 @@ async function handleRunSolver() {
 
   if (ws.seedMode === 'fixed') ws.fixedSeed = effectiveSeed
 
+  const useBackend = !forceLocal && auth.isBackendSession
+  activeRunMode.value = useBackend ? 'backend' : 'local'
   status.value = 'running'
   showSeedSettings.value = false
   activeRunSeed.value = effectiveSeed
@@ -239,7 +268,6 @@ async function handleRunSolver() {
 
   try {
     let datasetId = null
-    const useBackend = auth.isBackendSession
     if (useBackend) {
       recordProgress(6, 'sync', 'Syncing 7 tables to backend')
       const synced = await ws.syncDatasetToBackend({ autoCleanse: true })
@@ -453,8 +481,14 @@ async function handleRunBackendBenchmark() {
             class="flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60"
             :class="
               ws.specialRules.includes(rule.code)
-                ? 'border-primary-700 bg-emerald-50 ring-1 ring-primary-700'
-                : 'border-slate-200 bg-white hover:bg-slate-50'
+                ? ruleCompat[rule.code]?.status === 'impossible'
+                  ? 'border-red-300 bg-red-50 ring-1 ring-red-400'
+                  : ruleCompat[rule.code]?.status === 'warning'
+                    ? 'border-amber-300 bg-amber-50 ring-1 ring-amber-400'
+                    : 'border-primary-700 bg-emerald-50 ring-1 ring-primary-700'
+                : ruleCompat[rule.code]?.status === 'impossible'
+                  ? 'border-red-200 bg-white hover:bg-red-50'
+                  : 'border-slate-200 bg-white hover:bg-slate-50'
             "
             :aria-pressed="ws.specialRules.includes(rule.code)"
             @click="ws.toggleSpecialRule(rule.code)"
@@ -465,7 +499,11 @@ async function handleRunBackendBenchmark() {
                   class="inline-flex size-8 items-center justify-center rounded-xl font-mono text-sm font-bold"
                   :class="
                     ws.specialRules.includes(rule.code)
-                      ? 'bg-primary-700 text-white'
+                      ? ruleCompat[rule.code]?.status === 'impossible'
+                        ? 'bg-red-600 text-white'
+                        : ruleCompat[rule.code]?.status === 'warning'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-primary-700 text-white'
                       : 'bg-slate-100 text-slate-600'
                   "
                 >
@@ -473,13 +511,49 @@ async function handleRunBackendBenchmark() {
                 </span>
                 <span
                   class="text-[11px] font-bold"
-                  :class="ws.specialRules.includes(rule.code) ? 'text-primary-700' : 'text-slate-400'"
+                  :class="
+                    ws.specialRules.includes(rule.code)
+                      ? ruleCompat[rule.code]?.status === 'impossible'
+                        ? 'text-red-700'
+                        : ruleCompat[rule.code]?.status === 'warning'
+                          ? 'text-amber-800'
+                          : 'text-primary-700'
+                      : 'text-slate-400'
+                  "
                 >
                   {{ ws.specialRules.includes(rule.code) ? tr('เปิดใช้', 'ON') : tr('ปิด', 'OFF') }}
                 </span>
               </div>
               <p class="mt-2.5 text-sm font-bold text-slate-800">{{ tr(rule.titleTh, rule.titleEn) }}</p>
               <p class="mt-1 text-xs leading-relaxed text-slate-600">{{ tr(rule.descTh, rule.descEn) }}</p>
+            </div>
+
+            <!-- Live Pre-Check Compatibility Badge right on the card -->
+            <div
+              v-if="ruleCompat[rule.code] && ruleCompat[rule.code].status !== 'ok'"
+              class="mt-3 flex items-start gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] leading-snug font-semibold"
+              :class="
+                ruleCompat[rule.code].status === 'impossible'
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-800'
+              "
+              :title="tr(ruleCompat[rule.code].shortTh, ruleCompat[rule.code].shortEn)"
+            >
+              <AlertTriangle class="mt-0.5 size-3.5 shrink-0" />
+              <div class="min-w-0">
+                <p class="font-bold">
+                  {{
+                    ws.specialRules.includes(rule.code)
+                      ? tr(ruleCompat[rule.code].badgeTh, ruleCompat[rule.code].badgeEn)
+                      : ruleCompat[rule.code].status === 'impossible'
+                        ? tr('ถ้าเปิดจะจัดไม่ได้', 'Will Conflict')
+                        : tr('ถ้าเปิดจะแน่นมาก', 'Will Be Tight')
+                  }}
+                </p>
+                <p class="line-clamp-2 font-normal opacity-90">
+                  {{ tr(ruleCompat[rule.code].shortTh, ruleCompat[rule.code].shortEn) }}
+                </p>
+              </div>
             </div>
           </button>
         </div>
@@ -511,43 +585,89 @@ async function handleRunBackendBenchmark() {
       <section
         v-if="livePrecheckIssues.length > 0 && status !== 'running'"
         role="alert"
-        class="card mt-5 border-red-200 bg-red-50"
+        class="card mt-5"
+        :class="
+          precheckErrors.length > 0
+            ? 'border-red-200 bg-red-50'
+            : 'border-amber-200 bg-amber-50'
+        "
       >
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-start gap-3">
-            <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600">
+            <div
+              class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border bg-white"
+              :class="
+                precheckErrors.length > 0
+                  ? 'border-red-200 text-red-600'
+                  : 'border-amber-200 text-amber-700'
+              "
+            >
               <AlertTriangle class="size-5" />
             </div>
             <div>
-              <h2 class="text-base font-bold text-red-800">
+              <h2
+                class="text-base font-bold"
+                :class="precheckErrors.length > 0 ? 'text-red-800' : 'text-amber-900'"
+              >
                 {{
-                  tr(
-                    `ตรวจพบ ${livePrecheckIssues.length} สาเหตุที่อาจทำให้จัดตารางไม่ได้`,
-                    `Detected ${livePrecheckIssues.length} conflict(s) that prevent a complete schedule`,
-                  )
+                  precheckErrors.length > 0
+                    ? tr(
+                        `เตือนก่อนจัดตาราง: พบ ${precheckErrors.length} เงื่อนไขที่จัดตารางไม่ได้แน่นอน`,
+                        `Pre-Check Alert: ${precheckErrors.length} blocking conflict(s) detected`,
+                      )
+                    : tr(
+                        `คำเตือนก่อนจัดตาราง: เงื่อนไขที่เลือกแน่นมาก (เสี่ยงจัดไม่ได้หรือเกินเวลาเซิร์ฟเวอร์)`,
+                        `Pre-Check Warning: Very tight constraints (risk of infeasibility or server timeout)`,
+                      )
                 }}
               </h2>
-              <p class="mt-0.5 text-xs text-red-700">
+              <p
+                class="mt-0.5 text-xs"
+                :class="precheckErrors.length > 0 ? 'text-red-700' : 'text-amber-800'"
+              >
                 {{
-                  tr(
-                    'เงื่อนไขที่เลือกอยู่ตอนนี้ขัดแย้งกับข้อมูลจริงหรือข้อจำกัดอื่น สามารถปรับแก้ตามคำแนะนำด้านล่างก่อนกดจัดตารางได้ทันที',
-                    'Your active rules conflict with current dataset capacity or permissions. Review the causes below before running.',
-                  )
+                  precheckErrors.length > 0
+                    ? tr(
+                        'หากกดจัดตารางตอนนี้ระบบจะจัดไม่ครบหรือจัดไม่ได้ กรุณาปรับเงื่อนไขตามรายการด้านล่างก่อน',
+                        'Running with these settings will fail. Adjust the conflicting rule(s) below first.',
+                      )
+                    : tr(
+                        'ข้อมูลและเงื่อนไขที่เปิดพร้อมกันหลายข้อมีพื้นที่ว่างเหลือน้อยมาก สามารถลดเงื่อนไขบางข้อหรือใช้โหมดเร็วในเบราว์เซอร์ได้ทันที',
+                        'Very little slack remains under these combined rules. You can disable one rule or use the fast browser solver.',
+                      )
                 }}
               </p>
             </div>
           </div>
+
+          <button
+            v-if="precheckErrors.length === 0 && auth.isBackendSession"
+            type="button"
+            class="btn-ghost min-h-9 shrink-0 rounded-xl px-3 py-1.5 text-xs"
+            @click="handleRunSolver({ forceLocal: true })"
+          >
+            <Play class="size-3.5 text-primary-700" />
+            <span>{{ tr('จัดด้วยโหมดเร็วในเบราว์เซอร์', 'Run Fast Browser Mode') }}</span>
+          </button>
         </div>
 
         <ul class="mt-3.5 space-y-2.5">
           <li
             v-for="item in livePrecheckIssues"
             :key="item.id"
-            class="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-white p-3 text-xs"
+            class="flex flex-wrap items-start justify-between gap-3 rounded-xl border bg-white p-3 text-xs"
+            :class="item.severity === 'error' ? 'border-red-200' : 'border-amber-200'"
           >
             <div class="min-w-0 flex-1 space-y-1">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="rounded-md bg-red-50 px-2 py-0.5 font-mono text-[11px] font-bold text-red-700 border border-red-200">
+                <span
+                  class="rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold"
+                  :class="
+                    item.severity === 'error'
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  "
+                >
                   {{ tr(getRuleDisplayName(item.rule).th, getRuleDisplayName(item.rule).en) }}
                 </span>
                 <p class="font-bold text-slate-900">{{ tr(item.titleTh, item.titleEn) }}</p>
@@ -798,9 +918,9 @@ async function handleRunBackendBenchmark() {
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800">
               <span>
                 {{
-                  auth.isBackendSession
+                  activeRunMode === 'backend'
                     ? tr('กำลังคำนวณด้วยเครื่องมือ OR-Tools CP-SAT บนเซิร์ฟเวอร์', 'Solving with OR-Tools CP-SAT engine on server')
-                    : tr('กำลังคำนวณในเบราว์เซอร์ (โหมดออฟไลน์)', 'Solving locally in browser (offline mode)')
+                    : tr('กำลังคำนวณด้วยโหมดเร็วในเบราว์เซอร์ (Local AI Solver)', 'Solving with fast browser engine (Local AI Solver)')
                 }}
               </span>
               <span v-if="queueInfo" class="font-mono">
@@ -1020,28 +1140,47 @@ async function handleRunBackendBenchmark() {
                   <XCircle class="size-5" />
                 </div>
                 <div>
-                  <h3 class="text-base font-bold text-red-800">
-                    {{
-                      lastFailedResult?.solverStatus === 'INFEASIBLE'
-                        ? tr('ไม่สามารถจัดตารางให้สอดคล้องกับทุกเงื่อนไขพร้อมกันได้', 'Cannot Generate Timetable Under Active Constraints')
-                        : tr('จัดตารางเรียนไม่สำเร็จในรอบนี้', 'Timetable Generation Failed')
-                    }}
-                  </h3>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-base font-bold text-red-800">
+                      {{
+                        lastFailedResult?.solverStatus === 'INFEASIBLE'
+                          ? tr('ไม่สามารถจัดตารางให้สอดคล้องกับทุกเงื่อนไขพร้อมกันได้', 'Cannot Generate Timetable Under Active Constraints')
+                          : tr('จัดตารางเรียนไม่สำเร็จในรอบนี้', 'Timetable Generation Failed')
+                      }}
+                    </h3>
+                    <span
+                      class="status-chip border border-red-300 bg-white font-mono font-bold text-red-700"
+                      :title="tr(failedSolverStatus.descTh, failedSolverStatus.descEn)"
+                    >
+                      {{ tr(failedSolverStatus.labelTh, failedSolverStatus.labelEn) }}
+                    </span>
+                  </div>
                   <p class="mt-1 text-xs text-red-700">
                     {{
                       tr(
-                        `ตรวจพบสาเหตุทั้งหมด ${failedDiagnostics.length || 1} ข้อ — ดูรายละเอียดและแนวทางแก้ไขด้านล่าง`,
-                        `Found ${failedDiagnostics.length || 1} cause(s) — review the breakdown and suggested fixes below.`,
+                        `สถานะตัวจัดตาราง: ${failedSolverStatus.code} • ตรวจพบสาเหตุทั้งหมด ${failedDiagnostics.length || 1} ข้อ`,
+                        `Solver Status: ${failedSolverStatus.code} • Found ${failedDiagnostics.length || 1} cause(s)`,
                       )
                     }}
                   </p>
                 </div>
               </div>
 
-              <button type="button" class="btn shrink-0" @click="handleRunSolver">
-                <RotateCcw class="size-4" />
-                <span>{{ tr('ลองจัดตารางใหม่', 'Retry Solver') }}</span>
-              </button>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  v-if="auth.isBackendSession"
+                  type="button"
+                  class="btn-ghost min-h-10 rounded-xl px-3.5 text-xs"
+                  @click="handleRunSolver({ forceLocal: true })"
+                >
+                  <Play class="size-3.5 text-primary-700" />
+                  <span>{{ tr('จัดด้วยโหมดเร็วในเบราว์เซอร์', 'Run Fast Browser Mode') }}</span>
+                </button>
+                <button type="button" class="btn shrink-0" @click="handleRunSolver">
+                  <RotateCcw class="size-4" />
+                  <span>{{ tr('ลองจัดตารางใหม่', 'Retry Solver') }}</span>
+                </button>
+              </div>
             </div>
 
             <ul v-if="failedDiagnostics.length > 0" class="mt-4 space-y-2.5">
@@ -1114,8 +1253,8 @@ async function handleRunBackendBenchmark() {
                 <p class="mt-0.5 text-xs opacity-85">
                   {{
                     tr(
-                      `จัดครบ ${activeAudit.totalScheduled} จาก ${activeAudit.totalRequired} คาบ ใช้เวลา ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
-                      `Scheduled ${activeAudit.totalScheduled} of ${activeAudit.totalRequired} periods in ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
+                      `สถานะตัวจัดตาราง: ${completedSolverStatus.code} • จัดครบ ${activeAudit.totalScheduled} จาก ${activeAudit.totalRequired} คาบ ใช้เวลา ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
+                      `Solver Status: ${completedSolverStatus.code} • Scheduled ${activeAudit.totalScheduled} of ${activeAudit.totalRequired} periods in ${formatDurationLabel(ws.scheduleResult.durationMs, lang)}`,
                     )
                   }}
                 </p>
@@ -1123,6 +1262,19 @@ async function handleRunBackendBenchmark() {
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
+              <span
+                class="status-chip border font-mono font-bold"
+                :class="
+                  completedSolverStatus.tone === 'emerald'
+                    ? 'border-primary-700 bg-primary-700 text-white'
+                    : completedSolverStatus.tone === 'amber'
+                      ? 'border-amber-300 bg-white text-amber-800'
+                      : 'border-red-300 bg-white text-red-700'
+                "
+                :title="tr(completedSolverStatus.descTh, completedSolverStatus.descEn)"
+              >
+                {{ tr(completedSolverStatus.labelTh, completedSolverStatus.labelEn) }}
+              </span>
               <span class="status-chip bg-white font-mono text-emerald-900 border border-emerald-200">
                 Seed #{{ ws.scheduleResult.seed }}
               </span>
@@ -1317,6 +1469,15 @@ async function handleRunBackendBenchmark() {
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
+                <tr>
+                  <td class="px-3 py-2 font-semibold">{{ tr('สถานะผลตัวจัดตาราง (Solver Status)', 'Solver Status') }}</td>
+                  <td class="px-3 py-2 text-center font-mono font-bold text-slate-700">
+                    {{ baseline.baselineStatus || (baseline.unscheduled === 0 && baseline.violations === 0 ? 'FEASIBLE' : 'PARTIAL') }}
+                  </td>
+                  <td class="bg-emerald-50 px-3 py-2 text-center font-mono font-bold text-primary-700">
+                    {{ baseline.aiStatus || completedSolverStatus.code }}
+                  </td>
+                </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('คาบที่จัดได้ / คาบทั้งหมด', 'Scheduled / Required') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums">

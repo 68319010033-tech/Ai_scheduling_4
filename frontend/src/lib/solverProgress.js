@@ -431,3 +431,93 @@ export function formatElapsedClock(ms) {
   const tenths = Math.floor((safe % 1000) / 100)
   return `${mins}:${secs}.${tenths}`
 }
+
+const SOLVER_STATUS_CATALOG = {
+  OPTIMAL: {
+    code: 'OPTIMAL',
+    tone: 'emerald',
+    labelTh: 'OPTIMAL • เหมาะสมที่สุด',
+    labelEn: 'OPTIMAL • Best Quality',
+    descTh: 'ตัวจัดตารางพิสูจน์แล้วว่าเป็นคำตอบที่ดีที่สุดตามเกณฑ์และผ่านครบทุกเงื่อนไข',
+    descEn: 'Proven optimal solution satisfying every constraint with best soft quality.',
+  },
+  FEASIBLE: {
+    code: 'FEASIBLE',
+    tone: 'emerald',
+    labelTh: 'FEASIBLE • ผ่านครบทุกเงื่อนไข',
+    labelEn: 'FEASIBLE • Valid Solution',
+    descTh: 'พบตารางเรียนที่จัดครบทุกคาบและสอดคล้องกับทุกกฎที่เปิดใช้งาน',
+    descEn: 'Valid schedule found satisfying all active hard and special constraints.',
+  },
+  PARTIAL: {
+    code: 'PARTIAL',
+    tone: 'amber',
+    labelTh: 'PARTIAL • จัดได้บางส่วน',
+    labelEn: 'PARTIAL • Incomplete',
+    descTh: 'จัดตารางได้บางส่วน ยังมีบางคาบที่จัดไม่ครบหรือมีข้อขัดแย้ง',
+    descEn: 'Partially scheduled — some periods could not be placed or have conflicts.',
+  },
+  INFEASIBLE: {
+    code: 'INFEASIBLE',
+    tone: 'red',
+    labelTh: 'INFEASIBLE • เป็นไปไม่ได้',
+    labelEn: 'INFEASIBLE • No Solution',
+    descTh: 'พิสูจน์ทางคณิตศาสตร์แล้วว่าไม่มีตารางใดที่ตรงตามทุกเงื่อนไขพร้อมกันได้',
+    descEn: 'Mathematically unsatisfiable — no timetable can satisfy all active rules together.',
+  },
+  TIMEOUT: {
+    code: 'TIMEOUT',
+    tone: 'red',
+    labelTh: 'TIMEOUT • เกินเวลาคำนวณ',
+    labelEn: 'TIMEOUT • Time Limit Reached',
+    descTh: 'ตัวจัดตารางใช้เวลาเกินกำหนดจึงถูกตัดจบก่อนหาคำตอบเสร็จ',
+    descEn: 'Solver exceeded the maximum runtime limit before completing.',
+  },
+  UNKNOWN: {
+    code: 'UNKNOWN',
+    tone: 'amber',
+    labelTh: 'UNKNOWN • ยังไม่ยืนยันผล',
+    labelEn: 'UNKNOWN • Unproven',
+    descTh: 'หมดเวลาก่อนที่ตัวจัดตารางจะพิสูจน์ได้ว่ามีคำตอบหรือไม่',
+    descEn: 'Solver stopped before proving feasibility or infeasibility.',
+  },
+  MODEL_INVALID: {
+    code: 'MODEL_INVALID',
+    tone: 'red',
+    labelTh: 'MODEL_INVALID • สมการไม่สมบูรณ์',
+    labelEn: 'MODEL_INVALID • Invalid Model',
+    descTh: 'โครงสร้างข้อมูลนำเข้าไม่สมบูรณ์สำหรับการสร้างสมการจัดตาราง',
+    descEn: 'Input data could not form a valid optimization model.',
+  },
+  FAILED: {
+    code: 'FAILED',
+    tone: 'red',
+    labelTh: 'FAILED • ประมวลผลไม่สำเร็จ',
+    labelEn: 'FAILED • Execution Error',
+    descTh: 'เกิดข้อผิดพลาดระหว่างการเรียกใช้งานตัวจัดตาราง',
+    descEn: 'An unexpected error occurred during scheduling.',
+  },
+}
+
+export function getSolverStatusMeta(rawStatus, { audit = null, errorMessage = '' } = {}) {
+  const normalized = String(rawStatus || '').trim().toUpperCase()
+  if (normalized && normalized !== 'COMPLETED' && SOLVER_STATUS_CATALOG[normalized]) {
+    return SOLVER_STATUS_CATALOG[normalized]
+  }
+  if (errorMessage && /SIGTERM|SIGKILL|code=null|timed?\s*out|timeout/i.test(errorMessage)) {
+    return SOLVER_STATUS_CATALOG.TIMEOUT
+  }
+  if (errorMessage) {
+    return SOLVER_STATUS_CATALOG.FAILED
+  }
+  if (audit) {
+    if (audit.passed && audit.totalScheduled >= audit.totalRequired) {
+      return SOLVER_STATUS_CATALOG.FEASIBLE
+    }
+    if (audit.totalScheduled > 0) {
+      return SOLVER_STATUS_CATALOG.PARTIAL
+    }
+    return SOLVER_STATUS_CATALOG.INFEASIBLE
+  }
+  return SOLVER_STATUS_CATALOG.UNKNOWN
+}

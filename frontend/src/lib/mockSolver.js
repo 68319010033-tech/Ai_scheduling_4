@@ -926,6 +926,12 @@ export function solveScheduleLocally({
   }))
 
   const durationMs = Math.max(1, Math.round(performance.now() - tStart))
+  const solverStatus =
+    audit.passed && audit.totalScheduled >= audit.totalRequired
+      ? 'FEASIBLE'
+      : audit.totalScheduled > 0
+        ? 'PARTIAL'
+        : 'INFEASIBLE'
 
   return {
     entries: bestRun.entries,
@@ -933,6 +939,7 @@ export function solveScheduleLocally({
     generatedAt: new Date().toISOString(),
     durationMs,
     mode: 'mock',
+    solverStatus,
     algorithmTh: 'AI CSP + MRV + Best-Fit Room + Conflict-Directed Repair',
     algorithmEn: 'AI CSP + MRV + Best-Fit Room + Conflict-Directed Repair',
     specialRules: [...ctx.activeSpecial],

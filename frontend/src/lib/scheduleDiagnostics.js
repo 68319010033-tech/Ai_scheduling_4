@@ -546,7 +546,176 @@ export function analyzeScheduleFeasibility({
     }
   }
 
-  // 7. Custom Pin Slot direct conflicts
+  // 7. Capacity-Tier Room & Contiguous Block Packing Bottlenecks (Rule A + D + E)
+  const actGroupsCount = registrations.filter((r) => r.subject.subject_id === 'ACT01').length
+  const allRoomsBusyWedAct = activeSpecial.has('D') && actGroupsCount >= rooms.length && actGroupsCount > 0
+
+  if (activeSpecial.has('A')) {
+    const labRegs = registrations.filter(
+      (r) => r.subject.subject_id !== 'HR01' && r.subject.subject_id !== 'ACT01' && r.subject.practice > 0,
+    )
+    const theoryRegs = registrations.filter(
+      (r) => r.subject.subject_id !== 'HR01' && r.subject.subject_id !== 'ACT01' && r.subject.practice === 0,
+    )
+    const capTiers = [...new Set(groups.map((g) => g.student_count))].sort((a, b) => b - a)
+
+    let reportedLabTierOverflow = false
+    let reportedLabBlockOverflow = false
+    let reportedLabBlockWarning = false
+    let reportedTheoryTierOverflow = false
+
+    for (const minCap of capTiers) {
+      const tierGroups = groups.filter((g) => g.student_count >= minCap)
+      const tierGroupIds = new Set(tierGroups.map((g) => g.group_id))
+      const tierLabRegs = labRegs.filter((r) => tierGroupIds.has(r.group.group_id))
+      const tierTheoryRegs = theoryRegs.filter((r) => tierGroupIds.has(r.group.group_id))
+
+      const tierLabRooms = rooms.filter((r) => r.room_type === 'Lab' && r.capacity >= minCap)
+      const tierTheoryRooms = rooms.filter((r) => r.room_type === 'Theory' && r.capacity >= minCap)
+
+      // Count usable slots in matching Lab rooms (deducting Wed P8-9 if Rule D takes all rooms)
+      let tierLabSlots = 0
+      let tierLab4Windows = 0
+      for (const rm of tierLabRooms) {
+        for (const d of DAY_ORDER) {
+          const dayPeriods = slotsByDay.get(d) || []
+          const freeDay = dayPeriods.filter((p) => {
+            if (isSlotBlockedForRoom(rm.room_id, d, p)) return false
+            if (allRoomsBusyWedAct && d === 'Wed' && (p === 8 || p === 9)) return false
+            return true
+          })
+          tierLabSlots += freeDay.length
+          const morningFree = freeDay.filter((p) => p <= 4)
+          const afternoonFree = freeDay.filter((p) => p >= 6)
+          if (morningFree.length >= 4) tierLab4Windows += 1
+          // Check longest contiguous run in afternoon (important when Wed P8-9 splits P6-7 vs P10!)
+          let bestRun = 0
+          let curRun = 0
+          for (let i = 0; i < afternoonFree.length; i += 1) {
+            curRun = i > 0 && afternoonFree[i] === afternoonFree[i - 1] + 1 ? curRun + 1 : 1
+            if (curRun > bestRun) bestRun = curRun
+          }
+          if (bestRun >= 4) tierLab4Windows += 1
+        }
+      }
+
+      const tierLabPeriods = tierLabRegs.reduce((s, r) => s + r.periods, 0)
+      if (!reportedLabTierOverflow && tierLabRooms.length > 0 && tierLabPeriods > tierLabSlots) {
+        reportedLabTierOverflow = true
+        const roomIds = tierLabRooms.map((r) => `${r.room_id}(จุ ${r.capacity})`).join(', ')
+        issues.push({
+          id: `A-tier-lab-slots-${minCap}`,
+          severity: 'error',
+          rule: 'A',
+          code: 'INSUFFICIENT_TIER_LAB_SLOTS',
+          titleTh: `กฎ A: ห้อง Lab สำหรับกลุ่มขนาด ≥ ${minCap} คน ไม่พอจัดคาบปฏิบัติ`,
+          titleEn: `Rule A: Lab rooms for groups ≥ ${minCap} students do not have enough slots`,
+          reasonTh: `กลุ่มที่มีนักศึกษา ≥ ${minCap} คน ต้องใช้ห้อง Lab รวม ${tierLabPeriods} คาบ แต่ห้องที่จุพอ (${roomIds}) เหลือสล็อตว่างรวมเพียง ${tierLabSlots} คาบ`,
+          reasonEn: `Groups with ≥ ${minCap} students need ${tierLabPeriods} Lab periods, but fitting Lab rooms only offer ${tierLabSlots} slots.`,
+          fixTh: 'ปิดเงื่อนไขเสริม A (ห้องตรงประเภท) หรือเพิ่มขนาดความจุห้อง Lab ใน room.csv',
+          fixEn: 'Disable Rule A or expand Lab room capacities in room.csv.',
+          disableSpecialRule: 'A',
+        })
+      }
+
+      // Contiguous 4-period block packing check under Rule A + Rule E
+      if (activeSpecial.has('E') && tierLabRooms.length > 0) {
+        const blocks4 = tierLabRegs.filter((r) => r.periods >= 4).length
+        const roomNames = tierLabRooms.map((r) => r.room_id).join(', ')
+        if (!reportedLabBlockOverflow && blocks4 > tierLab4Windows) {
+          reportedLabBlockOverflow = true
+          issues.push({
+            id: `AE-tier-blocks-${minCap}`,
+            severity: 'error',
+            rule: 'E',
+            code: 'INSUFFICIENT_CONTIGUOUS_LAB_WINDOWS',
+            titleTh: `กฎ A+E: ช่วงคาบติดกัน 4 คาบในห้อง Lab (${roomNames}) ไม่พอจัดบล็อก`,
+            titleEn: `Rule A+E: Not enough 4-period contiguous Lab windows (${roomNames})`,
+            reasonTh: `กลุ่มขนาด ≥ ${minCap} คน มีวิชาปฏิบัติแบบบล็อก 4 คาบรวม ${blocks4} บล็อก แต่ห้อง Lab ที่จุพอ (${roomNames}) เหลือช่วงติดกัน 4 คาบเพียง ${tierLab4Windows} ช่วง/สัปดาห์${allRoomsBusyWedAct ? ' (วันพุธบ่ายถูกใช้จัดกิจกรรม ACT01 ตามกฎ D)' : ''}`,
+            reasonEn: `${blocks4} four-period Lab blocks needed for groups ≥ ${minCap}, but only ${tierLab4Windows} contiguous 4-period windows exist in ${roomNames}.`,
+            fixTh: 'ปิดเงื่อนไขเสริม E (ปฏิบัติแบบบล็อก) หรือปิดกฎ A / กฎ D อย่างใดอย่างหนึ่งก่อนจัดตาราง',
+            fixEn: 'Disable Rule E (Contiguous Blocks) or disable Rule A / Rule D before solving.',
+            disableSpecialRule: 'E',
+          })
+        } else if (
+          !reportedLabBlockWarning &&
+          blocks4 >= 6 &&
+          tierLab4Windows > 0 &&
+          blocks4 / tierLab4Windows >= 0.8
+        ) {
+          reportedLabBlockWarning = true
+          const pct = Math.round((blocks4 / tierLab4Windows) * 100)
+          issues.push({
+            id: `AE-tier-tight-${minCap}`,
+            severity: 'warning',
+            rule: 'E',
+            code: 'TIGHT_LAB_BLOCK_PACKING',
+            titleTh: `คำเตือน: เปิดกฎ A${allRoomsBusyWedAct ? '+D' : ''}+E พร้อมกันทำให้ห้อง Lab (${roomNames}) แน่นถึง ${pct}%`,
+            titleEn: `Warning: Rule A${allRoomsBusyWedAct ? '+D' : ''}+E packs Lab room(s) (${roomNames}) to ${pct}%`,
+            reasonTh: `กลุ่มขนาด ≥ ${minCap} คน (${tierGroups.map((g) => g.group_id).join(', ')}) ต้องแชร์ห้อง ${roomNames} รวม ${blocks4} จาก ${tierLab4Windows} ช่วงติดกัน 4 คาบ (${pct}%)${allRoomsBusyWedAct ? ' และวันพุธ คาบ 8–9 ถูกใช้จัด ACT01 ทุกห้องตามกฎ D' : ''} — เสี่ยงจัดไม่ได้หรือคำนวณเกินเวลาบนเซิร์ฟเวอร์`,
+            reasonEn: `Large groups (${tierGroups.map((g) => g.group_id).join(', ')}) require ${blocks4}/${tierLab4Windows} (${pct}%) four-period windows in ${roomNames} — high risk of solver timeout or infeasibility.`,
+            fixTh: 'แนะนำให้ปิดกฎ E (หรือกฎ A) ก่อน หรือใช้โหมดเร็วในเบราว์เซอร์หากเซิร์ฟเวอร์ใช้เวลานานเกินกำหนด',
+            fixEn: 'Consider turning off Rule E (or Rule A), or use the fast local solver if the server times out.',
+            disableSpecialRule: 'E',
+          })
+        }
+      }
+
+      // Theory room capacity tier check
+      let tierTheorySlots = 0
+      for (const rm of tierTheoryRooms) {
+        for (const d of DAY_ORDER) {
+          const dayPeriods = slotsByDay.get(d) || []
+          for (const p of dayPeriods) {
+            if (isSlotBlockedForRoom(rm.room_id, d, p)) continue
+            if (allRoomsBusyWedAct && d === 'Wed' && (p === 8 || p === 9)) continue
+            tierTheorySlots += 1
+          }
+        }
+      }
+      const tierTheoryPeriods = tierTheoryRegs.reduce((s, r) => s + r.periods, 0)
+      if (!reportedTheoryTierOverflow && tierTheoryRooms.length > 0 && tierTheoryPeriods > tierTheorySlots) {
+        reportedTheoryTierOverflow = true
+        const roomIds = tierTheoryRooms.map((r) => `${r.room_id}(จุ ${r.capacity})`).join(', ')
+        issues.push({
+          id: `A-tier-theory-slots-${minCap}`,
+          severity: 'error',
+          rule: 'A',
+          code: 'INSUFFICIENT_TIER_THEORY_SLOTS',
+          titleTh: `กฎ A: ห้องทฤษฎีสำหรับกลุ่มขนาด ≥ ${minCap} คน ไม่พอจัดคาบเรียน`,
+          titleEn: `Rule A: Theory rooms for groups ≥ ${minCap} students do not have enough slots`,
+          reasonTh: `กลุ่มที่มีนักศึกษา ≥ ${minCap} คน ต้องใช้ห้อง Theory รวม ${tierTheoryPeriods} คาบ แต่ห้องที่จุพอ (${roomIds}) เหลือสล็อตว่างเพียง ${tierTheorySlots} คาบ`,
+          reasonEn: `Groups with ≥ ${minCap} students need ${tierTheoryPeriods} Theory periods, but fitting Theory rooms only offer ${tierTheorySlots} slots.`,
+          fixTh: 'ปิดเงื่อนไขเสริม A (ห้องตรงประเภท) หรือเพิ่มความจุห้องทฤษฎีใน room.csv',
+          fixEn: 'Disable Rule A or expand Theory room capacities in room.csv.',
+          disableSpecialRule: 'A',
+        })
+      }
+    }
+  }
+
+  // 8. Multi-rule heavy complexity warning on large datasets when 4+ rules active together
+  const hasAnyErrorOrTightWarning = issues.some(
+    (i) => i.severity === 'error' || i.code === 'TIGHT_LAB_BLOCK_PACKING',
+  )
+  if (!hasAnyErrorOrTightWarning && activeSpecial.size >= 4 && (totalRequired >= 350 || groups.length >= 10)) {
+    const activeLabel = [...activeSpecial].sort().join(' + ')
+    issues.push({
+      id: 'COMBINED-heavy-complexity',
+      severity: 'warning',
+      rule: 'COMBINED',
+      code: 'HIGH_COMPLEXITY_RISK',
+      titleTh: `คำเตือน: เปิดเงื่อนไขเสริมพร้อมกัน ${activeSpecial.size} ข้อ ([${activeLabel}]) บนข้อมูลขนาดใหญ่`,
+      titleEn: `Warning: ${activeSpecial.size} optional rules active simultaneously on a large dataset`,
+      reasonTh: `ชุดข้อมูลนี้มี ${groups.length} กลุ่ม (${totalRequired} คาบ) การเปิดเงื่อนไขพร้อมกันหลายข้ออาจทำให้เซิร์ฟเวอร์คำนวณเกินเวลา 35 วินาที`,
+      reasonEn: `With ${groups.length} groups (${totalRequired} periods), combining ${activeSpecial.size} optional rules may exceed the server's 35s worker timeout.`,
+      fixTh: 'หากจัดตารางไม่ทันเวลา แนะนำให้ปิดเงื่อนไขเสริมบางข้อ (เช่น กฎ E) หรือใช้โหมดเร็วในเบราว์เซอร์',
+      fixEn: 'If the server times out, try disabling one optional rule (e.g. Rule E) or using the fast browser solver.',
+      disableSpecialRule: activeSpecial.has('E') ? 'E' : activeSpecial.has('A') ? 'A' : undefined,
+    })
+  }
+
+  // 9. Custom Pin Slot direct conflicts
   const pinSlotOwners = new Map()
   for (const c of enabledCustom) {
     if (c.type !== 'group_pin_slot') continue
@@ -588,6 +757,70 @@ export function analyzeScheduleFeasibility({
   }
 
   return issues
+}
+
+/**
+ * Per-rule proactive compatibility preview for each optional rule A–E.
+ * Shows right on the A–E toggle cards BEFORE the user runs AI whether enabling/keeping
+ * that rule is impossible (`impossible`) or tightly bottlenecked (`warning`).
+ */
+export function previewRuleCompatibility({
+  datasets = {},
+  specialRules = [],
+  customConstraints = [],
+}) {
+  const activeSet = new Set((specialRules || []).map((r) => norm(r).toUpperCase()))
+  const baseIssues = analyzeScheduleFeasibility({ datasets, specialRules, customConstraints })
+  const baseIds = new Set(baseIssues.map((i) => i.id))
+
+  const result = {}
+  for (const code of ['A', 'B', 'C', 'D', 'E']) {
+    const isActive = activeSet.has(code)
+    let relevant = []
+
+    if (isActive) {
+      relevant = baseIssues.filter((i) => i.rule === code || i.disableSpecialRule === code)
+    } else {
+      const simulated = analyzeScheduleFeasibility({
+        datasets,
+        specialRules: [...activeSet, code],
+        customConstraints,
+      })
+      relevant = simulated.filter(
+        (i) => !baseIds.has(i.id) && (i.rule === code || i.disableSpecialRule === code || i.rule === 'COMBINED'),
+      )
+    }
+
+    const hardErr = relevant.find((i) => i.severity === 'error')
+    const warn = relevant.find((i) => i.severity === 'warning')
+
+    if (hardErr) {
+      result[code] = {
+        status: 'impossible',
+        badgeTh: 'จัดไม่ได้',
+        badgeEn: 'Conflict',
+        shortTh: hardErr.titleTh,
+        shortEn: hardErr.titleEn,
+      }
+    } else if (warn) {
+      result[code] = {
+        status: 'warning',
+        badgeTh: 'แน่นมาก / เสี่ยงช้า',
+        badgeEn: 'Tight / Slow Risk',
+        shortTh: warn.titleTh,
+        shortEn: warn.titleEn,
+      }
+    } else {
+      result[code] = {
+        status: 'ok',
+        badgeTh: '',
+        badgeEn: '',
+        shortTh: '',
+        shortEn: '',
+      }
+    }
+  }
+  return result
 }
 
 function translateBackendDiagnostic(diag = {}, specialRules = []) {
@@ -810,20 +1043,47 @@ export function buildSchedulingErrorReport({
     items.push(item)
   }
 
-  // 1. Direct runtime / API error
+  // 1. Direct runtime / API error (with clear Thai explanation for worker SIGTERM / timeout!)
   if (errorMessage) {
-    pushUnique({
-      id: 'runtime-error',
-      severity: 'error',
-      rule: 'SYSTEM',
-      code: 'RUNTIME_ERROR',
-      titleTh: 'ระบบไม่สามารถประมวลผลคำสั่งจัดตารางได้',
-      titleEn: 'Scheduler request failed',
-      reasonTh: errorMessage,
-      reasonEn: errorMessage,
-      fixTh: 'ตรวจสอบการเชื่อมต่อหรือกด "ลองจัดตารางใหม่" อีกครั้ง',
-      fixEn: 'Check your connection and click "Retry Solver".',
-    })
+    const isWorkerKilled = /SIGTERM|SIGKILL|code=null|timed?\s*out|timeout/i.test(errorMessage)
+    const activeList = (result?.specialRules || specialRules || []).join(' + ')
+    if (isWorkerKilled) {
+      pushUnique({
+        id: 'runtime-worker-timeout',
+        severity: 'error',
+        rule: 'TIMEOUT',
+        code: 'WORKER_SIGTERM',
+        titleTh: 'เซิร์ฟเวอร์คำนวณเกินเวลาที่กำหนด (35 วินาที) จึงตัดจบอัตโนมัติ',
+        titleEn: 'Server solver exceeded time limit (35s) and was stopped (SIGTERM)',
+        reasonTh: activeList
+          ? `เงื่อนไขเสริมที่เปิดพร้อมกัน [${activeList}] บนข้อมูลชุดนี้ซับซ้อนเกินกว่า CPU ของเซิร์ฟเวอร์จะคำนวณทันใน 35 วินาที (หรือเซิร์ฟเวอร์กำลังรีสตาร์ต)`
+          : 'การคำนวณบนเซิร์ฟเวอร์ใช้เวลานานเกิน 35 วินาที หรือเซิร์ฟเวอร์กำลังรีสตาร์ตระหว่างประมวลผล',
+        reasonEn: `Worker terminated (${errorMessage}). The active constraint combination exceeded server CPU time limit.`,
+        fixTh: activeList
+          ? 'กด "จัดตารางด้วยโหมดเร็วในเบราว์เซอร์" เพื่อคำนวณทันทีภายในไม่กี่วินาที หรือลองปิดเงื่อนไขเสริม 1–2 ข้อ (เช่น กฎ E)'
+          : 'กด "จัดตารางด้วยโหมดเร็วในเบราว์เซอร์" หรือลองกด "ลองจัดตารางใหม่" อีกครั้ง',
+        disableSpecialRule: (result?.specialRules || specialRules || []).includes('E')
+          ? 'E'
+          : (result?.specialRules || specialRules || []).includes('A')
+            ? 'A'
+            : undefined,
+        canFallbackLocal: true,
+      })
+    } else {
+      pushUnique({
+        id: 'runtime-error',
+        severity: 'error',
+        rule: 'SYSTEM',
+        code: 'RUNTIME_ERROR',
+        titleTh: 'ระบบไม่สามารถประมวลผลคำสั่งจัดตารางได้',
+        titleEn: 'Scheduler request failed',
+        reasonTh: errorMessage,
+        reasonEn: errorMessage,
+        fixTh: 'ตรวจสอบการเชื่อมต่อ กด "ลองจัดตารางใหม่" หรือใช้ "จัดตารางด้วยโหมดเร็วในเบราว์เซอร์"',
+        fixEn: 'Check your connection, retry, or use the fast browser solver.',
+        canFallbackLocal: true,
+      })
+    }
   }
 
   // 2. Client mathematical pre-check (finds concrete room/teacher/custom bottlenecks immediately!)

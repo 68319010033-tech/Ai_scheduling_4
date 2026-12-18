@@ -154,7 +154,14 @@ export async function generateScheduleRequest({
         durationMs,
         mode: 'backend',
         strategy,
-        solverStatus: currentJob.solverStatus || backendSchedule?.solverStatus || 'COMPLETED',
+        solverStatus:
+          currentJob.solverStatus ||
+          backendSchedule?.solverStatus ||
+          (audit.passed && audit.totalScheduled >= audit.totalRequired
+            ? 'FEASIBLE'
+            : audit.totalScheduled > 0
+              ? 'PARTIAL'
+              : 'INFEASIBLE'),
         backendJobId: jobId,
         backendDatasetId: datasetId,
         backendScheduleId: currentJob.scheduleId || null,
