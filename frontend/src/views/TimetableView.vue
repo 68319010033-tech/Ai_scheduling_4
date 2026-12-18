@@ -22,9 +22,10 @@ import SavedSchedulesPanel from '../components/SavedSchedulesPanel.vue'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { triggerBlobDownload } from '../lib/csv'
-import { tr } from '../lib/preferences'
+import { lang, tr } from '../lib/preferences'
 import {
   buildEntitySubjectSummary,
+  formatFilterOptionLabel,
   getEntitiesByMode,
   getEntriesForEntity,
 } from '../lib/timetableFormat'
@@ -107,8 +108,8 @@ const filterChips = computed(() => [
 ])
 
 function secondaryFilterLabel() {
-  if (mode.value === 'teacher') return tr('ทุกตำแหน่ง (Teacher / Leader)', 'All Roles (Teacher / Leader)')
-  if (mode.value === 'room') return tr('ทุกประเภทห้อง (Theory / Lab)', 'All Room Types (Theory / Lab)')
+  if (mode.value === 'teacher') return tr('ทุกตำแหน่งครู', 'All Roles')
+  if (mode.value === 'room') return tr('ทุกประเภทห้องเรียน', 'All Room Types')
   return tr('ครูที่ปรึกษาทั้งหมด', 'All Advisors')
 }
 
@@ -416,7 +417,9 @@ async function handleExportPng() {
             :aria-label="secondaryFilterLabel()"
           >
             <option value="">{{ secondaryFilterLabel() }}</option>
-            <option v-for="opt in secondaryOptions" :key="opt" :value="opt">{{ opt }}</option>
+            <option v-for="opt in secondaryOptions" :key="opt" :value="opt">
+              {{ formatFilterOptionLabel(mode, opt, lang === 'en') }}
+            </option>
           </select>
 
           <select

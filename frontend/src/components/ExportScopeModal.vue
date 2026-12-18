@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { lang, tr } from '../lib/preferences'
-import { getEntitiesByMode } from '../lib/timetableFormat'
+import { formatFilterOptionLabel, getEntitiesByMode } from '../lib/timetableFormat'
 import { useWorkspaceStore } from '../stores/workspace'
 
 const emit = defineEmits(['confirm'])
@@ -295,8 +295,8 @@ defineExpose({ open, close })
               entityMode === 'group'
                 ? tr('เลือกครูที่ปรึกษาที่ต้องการส่งออก', 'Select Advisor')
                 : entityMode === 'teacher'
-                  ? tr('เลือกตำแหน่งครู (Teacher / Leader)', 'Select Role (Teacher / Leader)')
-                  : tr('เลือกประเภทห้องเรียน (Theory / Lab)', 'Select Room Type (Theory / Lab)')
+                  ? tr('เลือกตำแหน่งครูที่ต้องการส่งออก', 'Select Teacher Role')
+                  : tr('เลือกประเภทห้องเรียนที่ต้องการส่งออก', 'Select Room Type')
             }}
           </label>
           <select
@@ -304,7 +304,9 @@ defineExpose({ open, close })
             v-model="filterValue"
             class="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
           >
-            <option v-for="val in filterOptions" :key="val" :value="val">{{ val }}</option>
+            <option v-for="val in filterOptions" :key="val" :value="val">
+              {{ formatFilterOptionLabel(entityMode, val, lang === 'en') }}
+            </option>
           </select>
         </div>
 
