@@ -230,7 +230,7 @@ async function handleDelete(item) {
           {{ tr('กำหนดข้อจำกัดเฉพาะบุคคล ห้องเรียน หรือคาบตรึง', 'Resource Unavailability, Pinned Slots & Daily Caps') }}
         </h2>
       </div>
-      <span class="status-chip bg-emerald-50 text-emerald-800">
+      <span class="status-chip bg-primary-50 text-primary-700">
         {{
           tr(
             `เปิดใช้งาน ${ws.enabledCustomConstraintsCount} / ${ws.customConstraints.length}`,
@@ -249,7 +249,7 @@ async function handleDelete(item) {
         class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-all"
         :class="
           ruleType === opt.key
-            ? 'border-primary-700 bg-emerald-50 ring-1 ring-primary-700'
+            ? 'border-primary-700 bg-primary-50 ring-1 ring-primary-700'
             : 'border-slate-200 bg-white hover:bg-slate-50'
         "
         :aria-pressed="ruleType === opt.key"
@@ -432,7 +432,7 @@ async function handleDelete(item) {
         <div class="flex min-w-0 items-center gap-2 text-xs">
           <span
             class="inline-flex size-6 shrink-0 items-center justify-center rounded-full"
-            :class="canSubmit ? 'bg-emerald-100 text-primary-700' : 'bg-slate-200 text-slate-500'"
+            :class="canSubmit ? 'bg-primary-100 text-primary-700' : 'bg-slate-200 text-slate-500'"
           >
             <Check class="size-3.5" />
           </span>
@@ -463,18 +463,18 @@ async function handleDelete(item) {
         v-for="item in ws.customConstraints"
         :key="item.id"
         class="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 transition-opacity"
-        :class="item.enabled ? 'border-emerald-200 bg-emerald-50/35' : 'border-slate-200 opacity-55'"
+        :class="item.enabled ? 'border-blue-200 bg-primary-50' : 'border-slate-200 opacity-55'"
       >
         <label class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-xs">
           <input
             type="checkbox"
             :checked="item.enabled"
-            class="mt-0.5 size-4 shrink-0 accent-emerald-700"
+            class="mt-0.5 size-4 shrink-0 accent-blue-700"
             @change="ws.toggleCustomConstraint(item.id)"
           />
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+              <span class="rounded-md bg-primary-100 px-2 py-0.5 text-[10px] font-bold text-primary-900">
                 {{ typeBadgeLabel(item.type) }}
               </span>
               <p class="font-semibold text-slate-800">{{ describeConstraint(item) }}</p>

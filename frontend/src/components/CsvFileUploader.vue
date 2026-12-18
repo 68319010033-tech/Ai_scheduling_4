@@ -29,7 +29,7 @@ function select(files) {
   <button
     type="button"
     class="flex min-h-44 w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-7 text-center transition-colors disabled:cursor-wait"
-    :class="dragging ? 'border-primary-700 bg-emerald-50' : 'border-emerald-300 bg-white hover:bg-emerald-50'"
+    :class="dragging ? 'border-primary-700 bg-primary-50' : 'border-blue-300 bg-white hover:bg-primary-50'"
     :aria-busy="busy"
     :disabled="busy"
     @click="input.click()"

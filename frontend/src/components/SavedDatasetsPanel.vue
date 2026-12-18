@@ -372,7 +372,7 @@ defineExpose({ focusSaveInput, openLibraryModal })
         <button
           type="button"
           class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
-          :class="savedItems.length > 0 ? 'border-emerald-300 bg-emerald-50 text-primary-900' : ''"
+          :class="savedItems.length > 0 ? 'border-blue-300 bg-primary-50 text-primary-900' : ''"
           @click="openLibraryModal"
         >
           <FolderOpen class="size-3.5 text-primary-700" />
@@ -442,7 +442,7 @@ defineExpose({ focusSaveInput, openLibraryModal })
     <div
       v-if="savedNotice"
       role="status"
-      class="flex items-center gap-1.5 text-xs font-semibold text-primary-700"
+      class="flex items-center gap-1.5 text-xs font-semibold text-emerald-700"
     >
       <CheckCircle2 class="size-4 shrink-0" />
       <span>
@@ -465,7 +465,7 @@ defineExpose({ focusSaveInput, openLibraryModal })
           v-for="item in recentItems"
           :key="`${item.source}-${item.id}`"
           type="button"
-          class="inline-flex max-w-[220px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-900"
+          class="inline-flex max-w-[220px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-primary-50 hover:text-primary-900"
           :disabled="Boolean(busyId)"
           :title="tr(`คลิกเพื่อเปิดใช้ ${item.name}`, `Click to load ${item.name}`)"
           @click="handleLoadSaved(item)"
@@ -618,7 +618,7 @@ defineExpose({ focusSaveInput, openLibraryModal })
                   </p>
                   <span
                     class="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                    :class="item.source === 'cloud' ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'"
+                    :class="item.source === 'cloud' ? 'bg-primary-50 text-primary-700' : 'bg-slate-100 text-slate-600'"
                   >
                     <Cloud v-if="item.source === 'cloud'" class="size-2.5" />
                     <span>{{ item.source === 'cloud' ? tr('คลาวด์', 'Cloud') : tr('ในเครื่อง', 'Local') }}</span>

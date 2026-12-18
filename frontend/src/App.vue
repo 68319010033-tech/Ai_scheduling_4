@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="min-w-0 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
           <p class="truncate text-sm font-bold text-white">{{ tr('จัดตารางเรียน AI', 'AI Timetable') }}</p>
-          <p class="truncate text-[11px] text-emerald-200/80">{{ tr('ระบบจัดตารางสอน', 'Smart Scheduler') }}</p>
+          <p class="truncate text-[11px] text-blue-200/80">{{ tr('ระบบจัดตารางสอน', 'Smart Scheduler') }}</p>
         </div>
       </div>
 
@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-2.5">
         <button
           type="button"
-          class="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-emerald-100 hover:bg-white/10"
+          class="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-blue-100 hover:bg-white/10"
           :aria-label="tr('เปิดเมนูนำทาง', 'Open navigation menu')"
           :aria-expanded="mobileDrawerOpen"
           @click="mobileDrawerOpen = true"
@@ -167,7 +167,7 @@ onBeforeUnmount(() => {
           <Menu class="size-5" />
         </button>
         <div class="flex items-center gap-2">
-          <CalendarDays class="size-5 text-emerald-200" />
+          <CalendarDays class="size-5 text-blue-200" />
           <span class="text-sm font-bold text-white">{{ tr('จัดตารางเรียน AI', 'AI Timetable') }}</span>
         </div>
       </div>
@@ -192,12 +192,12 @@ onBeforeUnmount(() => {
             </div>
             <div>
               <p class="text-sm font-bold text-white">{{ tr('จัดตารางเรียน AI', 'AI Timetable') }}</p>
-              <p class="text-xs text-emerald-200/80">{{ auth.user?.displayName || 'Demo Admin' }}</p>
+              <p class="text-xs text-blue-200/80">{{ auth.user?.displayName || 'Demo Admin' }}</p>
             </div>
           </div>
           <button
             type="button"
-            class="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-emerald-100 hover:bg-white/10"
+            class="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-blue-100 hover:bg-white/10"
             :aria-label="tr('ปิดเมนู', 'Close menu')"
             @click="mobileDrawerOpen = false"
           >
@@ -243,7 +243,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sidebar-surface {
-  background: linear-gradient(165deg, #064e3b 0%, #073d35 48%, #102b29 100%);
+  background: linear-gradient(165deg, #0f294a 0%, #163661 48%, #0c1f3a 100%);
   color: white;
 }
 
@@ -254,9 +254,9 @@ onBeforeUnmount(() => {
   height: 44px;
   flex-shrink: 0;
   border-radius: 13px;
-  color: #d1fae5;
-  background: rgba(110, 231, 183, 0.14);
-  border: 1px solid rgba(167, 243, 208, 0.22);
+  color: #dbeafe;
+  background: rgba(96, 165, 250, 0.16);
+  border: 1px solid rgba(147, 197, 253, 0.28);
 }
 
 .sidebar-link {
@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
   padding: 12px;
   min-height: 44px;
   border-radius: 12px;
-  color: #d1e6df;
+  color: #cbd8ea;
   font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
@@ -274,17 +274,17 @@ onBeforeUnmount(() => {
 }
 
 .sidebar-link:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.1);
   color: white;
 }
 
 .sidebar-link.sidebar-active {
-  color: #073d35;
-  background: #a7f3d0;
+  color: #0f294a;
+  background: #bfdbfe;
   font-weight: 700;
 }
 
 .sidebar-link:focus-visible {
-  outline-color: #a7f3d0;
+  outline-color: #bfdbfe;
 }
 </style>

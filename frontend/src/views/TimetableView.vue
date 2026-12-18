@@ -355,7 +355,7 @@ async function handleExportPng() {
             <button
               type="button"
               class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
-              :class="formalMode ? '!border-primary-700 !bg-emerald-50 !text-primary-900' : ''"
+              :class="formalMode ? '!border-primary-700 !bg-primary-50 !text-primary-900' : ''"
               @click="formalMode = !formalMode"
             >
               <Printer v-if="formalMode" class="size-3.5" />

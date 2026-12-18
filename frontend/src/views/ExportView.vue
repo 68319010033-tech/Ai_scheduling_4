@@ -274,7 +274,7 @@ function handleDownloadAuditReport() {
 
     <template v-else>
       <!-- Standard CSV Export Hero Card -->
-      <section class="card border-2 border-primary-700 bg-emerald-50/35">
+      <section class="card border-2 border-primary-700 bg-primary-50">
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="flex items-start gap-3.5">
             <div class="icon-tile !bg-primary-700 !text-white">
@@ -314,7 +314,7 @@ function handleDownloadAuditReport() {
         </div>
 
         <!-- Live 5-Row Format Verification Preview -->
-        <div class="mt-4 overflow-x-auto rounded-xl border border-emerald-200 bg-white">
+        <div class="mt-4 overflow-x-auto rounded-xl border border-blue-200 bg-white">
           <table class="w-full border-collapse text-left text-xs font-table">
             <thead class="bg-slate-50 text-slate-600">
               <tr>
@@ -530,7 +530,7 @@ function handleDownloadAuditReport() {
       </section>
 
       <!-- Additional Server Exports -->
-      <section v-if="hasBackendSchedule" class="card mt-5 border-emerald-200 bg-emerald-50/35">
+      <section v-if="hasBackendSchedule" class="card mt-5 border-blue-200 bg-primary-50">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2.5">
             <div class="icon-tile !bg-white"><Cloud class="size-5" /></div>

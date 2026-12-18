@@ -304,9 +304,9 @@ async function handleDownloadBackendLog() {
         <div class="metric">
           <p class="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
             {{ tr('พบข้อผิดปกติรวม', 'Total Issues') }}
-            <span v-if="ws.datasetFormat" class="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-800">{{ formatLabel(ws.datasetFormat) }}</span>
+            <span v-if="ws.datasetFormat" class="rounded-md bg-primary-50 px-2 py-0.5 text-primary-700">{{ formatLabel(ws.datasetFormat) }}</span>
           </p>
-          <p class="metric-value" :class="ws.validationReport.totalCount === 0 ? 'text-primary-700' : 'text-amber-700'">
+          <p class="metric-value" :class="ws.validationReport.totalCount === 0 ? 'text-emerald-700' : 'text-amber-700'">
             {{ ws.validationReport.totalCount }}
           </p>
           <p class="mt-1 text-xs text-slate-500">
@@ -374,7 +374,7 @@ async function handleDownloadBackendLog() {
           >
             <div class="flex items-center justify-between gap-1">
               <span class="font-mono font-bold text-primary-700">{{ g.group_id }}</span>
-              <span class="status-chip bg-emerald-50 text-emerald-800">
+              <span class="status-chip bg-primary-50 text-primary-700">
                 {{ tr(`${g.requiredPeriods} คาบ`, `${g.requiredPeriods} periods`) }}
               </span>
             </div>
@@ -407,7 +407,7 @@ async function handleDownloadBackendLog() {
             </button>
           </div>
 
-          <p v-if="ws.validationReport.autoCount === 0" class="mt-3 flex items-center gap-2 text-sm font-semibold text-primary-700">
+          <p v-if="ws.validationReport.autoCount === 0" class="mt-3 flex items-center gap-2 text-sm font-semibold text-emerald-700">
             <CheckCircle2 class="size-4 shrink-0" />
             {{ tr('ไม่มีรายการที่ต้องแก้ไขอัตโนมัติแล้ว', 'No automatic fixes remaining.') }}
           </p>
@@ -418,8 +418,8 @@ async function handleDownloadBackendLog() {
               :key="issue.id"
               class="flex items-start justify-between gap-3 rounded-xl border p-3"
               :class="review?.issue?.id === issue.id
-                ? 'border-primary-700 bg-emerald-100'
-                : 'border-emerald-200 bg-emerald-50'"
+                ? 'border-primary-700 bg-primary-100'
+                : 'border-blue-200 bg-primary-50'"
             >
               <div class="min-w-0 flex-1 text-xs [overflow-wrap:anywhere]">
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -513,7 +513,7 @@ async function handleDownloadBackendLog() {
             {{ tr(`ข้อมูลขัดแย้ง / คีย์ไม่ครบ (${ws.validationReport.manualCount})`, `Factual Conflicts / Missing Values (${ws.validationReport.manualCount})`) }}
           </h2>
 
-          <p v-if="ws.validationReport.manualCount === 0" class="mt-3 flex items-center gap-2 text-xs font-semibold text-primary-700">
+          <p v-if="ws.validationReport.manualCount === 0" class="mt-3 flex items-center gap-2 text-xs font-semibold text-emerald-700">
             <CheckCircle2 class="size-4" />
             <span>{{ tr('ไม่พบข้อมูลขัดแย้งหรือค่าที่ขาดหาย', 'No factual conflicts or missing required values.') }}</span>
           </p>
@@ -654,11 +654,11 @@ async function handleDownloadBackendLog() {
         class="mt-6 space-y-4 scroll-mt-6 focus:outline-none"
       >
         <!-- Card 1: Validation 100% Success + Details & Undo -->
-        <div class="card border-emerald-200 bg-emerald-50/45">
+        <div class="card border-emerald-200 bg-emerald-50">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="flex items-start gap-3">
               <div class="icon-tile shrink-0 !bg-white">
-                <CheckCircle2 class="size-5 text-primary-700" />
+                <CheckCircle2 class="size-5 text-emerald-700" />
               </div>
               <div>
                 <h2 class="text-base font-bold text-emerald-950">

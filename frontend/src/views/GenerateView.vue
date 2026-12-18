@@ -318,7 +318,7 @@ async function handleRunBackendBenchmark() {
 
     <template v-else>
       <!-- Mandatory Hard Constraints H1–H10 Card -->
-      <section class="card border-emerald-200 bg-emerald-50">
+      <section class="card border-blue-200 bg-primary-50">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-start gap-3">
             <div class="icon-tile !bg-white"><ShieldCheck class="size-5" /></div>
@@ -347,7 +347,7 @@ async function handleRunBackendBenchmark() {
           <div
             v-for="r in HARD_CONSTRAINTS_META"
             :key="r.code"
-            class="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-white p-2.5 text-xs"
+            class="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-white p-2.5 text-xs"
           >
             <span class="inline-flex h-6 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-50 font-mono text-[11px] font-bold text-primary-700">
               {{ r.code }}
@@ -371,7 +371,7 @@ async function handleRunBackendBenchmark() {
           </div>
           <span
             class="status-chip"
-            :class="ws.specialRules.length > 0 ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-700'"
+            :class="ws.specialRules.length > 0 ? 'bg-primary-100 text-primary-900' : 'bg-slate-100 text-slate-700'"
           >
             {{
               tr(
@@ -391,7 +391,7 @@ async function handleRunBackendBenchmark() {
             class="flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60"
             :class="
               ws.specialRules.includes(rule.code)
-                ? 'border-primary-700 bg-emerald-50 ring-1 ring-primary-700'
+                ? 'border-primary-700 bg-primary-50 ring-1 ring-primary-700'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             "
             :aria-pressed="ws.specialRules.includes(rule.code)"
@@ -610,7 +610,7 @@ async function handleRunBackendBenchmark() {
              ================================================================ -->
         <div v-if="status === 'running'" class="space-y-5 p-5 sm:p-6">
           <!-- Active Stage Hero Progress Strip -->
-          <div class="ai-running-banner rounded-2xl border border-emerald-200 bg-emerald-50 p-4 sm:p-5">
+          <div class="ai-running-banner rounded-2xl border border-blue-200 bg-primary-50 p-4 sm:p-5">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div class="flex min-w-0 items-start gap-3">
                 <span class="ai-live-dot mt-1.5 shrink-0" aria-hidden="true" />
@@ -630,18 +630,18 @@ async function handleRunBackendBenchmark() {
                     >
                       {{ tr('โหมดปรับแก้เพิ่มเติมอัตโนมัติ', 'Adaptive Repair Active') }}
                     </span>
-                    <span class="font-mono text-[11px] text-emerald-800">
+                    <span class="font-mono text-[11px] text-blue-800">
                       Seed #{{ activeRunSeed }}
                     </span>
                   </div>
-                  <p class="mt-1 text-base font-bold text-emerald-950">
+                  <p class="mt-1 text-base font-bold text-blue-950">
                     {{
                       currentProgress
                         ? tr(currentProgress.headlineTh, currentProgress.headlineEn)
                         : tr('กำลังเริ่มต้นระบบจัดตาราง AI...', 'Initializing AI scheduler...')
                     }}
                   </p>
-                  <p class="mt-0.5 text-xs leading-relaxed text-emerald-800">
+                  <p class="mt-0.5 text-xs leading-relaxed text-blue-800">
                     {{
                       currentProgress
                         ? tr(currentProgress.detailTh, currentProgress.detailEn)
@@ -653,7 +653,7 @@ async function handleRunBackendBenchmark() {
 
               <!-- Elapsed Timer + Percentage -->
               <div class="flex shrink-0 items-center gap-3 self-center">
-                <div class="ai-timer-pill inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3 py-1.5 font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                <div class="ai-timer-pill inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3 py-1.5 font-mono text-xs font-semibold text-slate-700 tabular-nums">
                   <Clock class="size-3.5 text-primary-700" />
                   <span>{{ formatElapsedClock(elapsedMs) }}</span>
                 </div>
@@ -671,7 +671,7 @@ async function handleRunBackendBenchmark() {
               />
             </div>
 
-            <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-800">
+            <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-blue-800">
               <span>
                 {{
                   auth.isBackendSession
@@ -711,7 +711,7 @@ async function handleRunBackendBenchmark() {
                     idx < activeStageIndex
                       ? 'ai-step-done border-emerald-200 bg-white'
                       : idx === activeStageIndex
-                        ? 'ai-step-active border-primary-700 bg-emerald-50'
+                        ? 'ai-step-active border-primary-700 bg-primary-50'
                         : 'ai-step-pending border-transparent bg-transparent opacity-65'
                   "
                 >
@@ -720,7 +720,7 @@ async function handleRunBackendBenchmark() {
                     class="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
                     :class="
                       idx < activeStageIndex
-                        ? 'bg-primary-700 text-white'
+                        ? 'bg-emerald-600 text-white'
                         : idx === activeStageIndex
                           ? 'bg-primary-600 text-white'
                           : 'border border-slate-300 bg-white text-slate-500'
@@ -737,7 +737,7 @@ async function handleRunBackendBenchmark() {
                         class="text-xs font-bold"
                         :class="
                           idx === activeStageIndex
-                            ? 'text-emerald-950'
+                            ? 'text-blue-950'
                             : idx < activeStageIndex
                               ? 'text-slate-800'
                               : 'text-slate-600'
@@ -749,7 +749,7 @@ async function handleRunBackendBenchmark() {
                         class="shrink-0 text-[10px] font-bold"
                         :class="
                           idx < activeStageIndex
-                            ? 'text-primary-700'
+                            ? 'text-emerald-700'
                             : idx === activeStageIndex
                               ? 'text-primary-700'
                               : 'text-slate-400'
@@ -766,7 +766,7 @@ async function handleRunBackendBenchmark() {
                     </div>
                     <p
                       v-if="idx === activeStageIndex"
-                      class="mt-1 text-[11px] leading-relaxed text-emerald-800"
+                      class="mt-1 text-[11px] leading-relaxed text-blue-800"
                     >
                       {{ currentProgress ? tr(currentProgress.detailTh, currentProgress.detailEn) : tr(stage.descTh, stage.descEn) }}
                     </p>
@@ -793,7 +793,7 @@ async function handleRunBackendBenchmark() {
                     class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
                     :class="
                       item.kind === 'rule'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        ? 'border-blue-200 bg-primary-50 text-primary-900'
                         : 'border-slate-200 bg-white text-slate-700'
                     "
                   >
@@ -933,7 +933,7 @@ async function handleRunBackendBenchmark() {
             "
           >
             <div class="flex items-center gap-3">
-              <CheckCircle2 v-if="activeAudit.passed" class="size-6 shrink-0 text-primary-700" />
+              <CheckCircle2 v-if="activeAudit.passed" class="size-6 shrink-0 text-emerald-700" />
               <AlertTriangle v-else class="size-6 shrink-0 text-amber-700" />
               <div>
                 <p class="text-sm font-bold sm:text-base">
@@ -982,7 +982,7 @@ async function handleRunBackendBenchmark() {
               <p class="text-[11px] font-semibold text-slate-500">{{ tr('ข้อขัดแย้งจริง', 'Rule Conflicts') }}</p>
               <p
                 class="mt-1 text-xl font-bold tabular-nums"
-                :class="activeAudit.totalViolations === 0 ? 'text-primary-700' : 'text-red-600'"
+                :class="activeAudit.totalViolations === 0 ? 'text-emerald-700' : 'text-red-600'"
               >
                 {{ activeAudit.totalViolations }}
                 <span class="text-xs font-semibold text-slate-500">{{ tr('รายการ', '') }}</span>
@@ -1110,7 +1110,7 @@ async function handleRunBackendBenchmark() {
                 <tr>
                   <th class="border-b border-slate-200 px-3 py-2.5">{{ tr('ตัวชี้วัด', 'Metric') }}</th>
                   <th class="border-b border-slate-200 px-3 py-2.5 text-center">{{ tr('Baseline Greedy', 'Baseline Greedy') }}</th>
-                  <th class="border-b border-slate-200 bg-emerald-50 px-3 py-2.5 text-center text-emerald-900">
+                  <th class="border-b border-slate-200 bg-primary-50 px-3 py-2.5 text-center text-primary-900">
                     {{ baseline.source === 'backend' ? 'OR-Tools CP-SAT' : 'AI CSP+MRV+Repair' }}
                   </th>
                 </tr>
@@ -1121,7 +1121,7 @@ async function handleRunBackendBenchmark() {
                   <td class="px-3 py-2 text-center tabular-nums">
                     {{ baseline.scheduled }} / {{ baseline.totalRequired }}
                   </td>
-                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
+                  <td class="bg-primary-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
                     {{ baseline.aiScheduled ?? activeAudit.totalScheduled }} / {{ baseline.totalRequired }}
                   </td>
                 </tr>
@@ -1130,21 +1130,21 @@ async function handleRunBackendBenchmark() {
                   <td class="px-3 py-2 text-center font-bold tabular-nums text-red-600">
                     {{ baseline.unscheduled }}
                   </td>
-                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
+                  <td class="bg-primary-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
                     {{ Math.max(0, baseline.totalRequired - (baseline.aiScheduled ?? activeAudit.totalScheduled)) }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('จำนวนข้อขัดแย้ง (H1–H10 + A–E)', 'Constraint Violations') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums text-amber-700">{{ baseline.violations }}</td>
-                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
+                  <td class="bg-primary-50 px-3 py-2 text-center font-bold tabular-nums text-primary-700">
                     {{ baseline.aiViolations ?? activeAudit.totalViolations }}
                   </td>
                 </tr>
                 <tr>
                   <td class="px-3 py-2 font-semibold">{{ tr('เวลาคำนวณ', 'Runtime') }}</td>
                   <td class="px-3 py-2 text-center tabular-nums">{{ formatDurationLabel(baseline.durationMs, lang) }}</td>
-                  <td class="bg-emerald-50 px-3 py-2 text-center font-bold tabular-nums">
+                  <td class="bg-primary-50 px-3 py-2 text-center font-bold tabular-nums">
                     {{ formatDurationLabel(baseline.aiDurationMs ?? ws.scheduleResult.durationMs, lang) }}
                   </td>
                 </tr>
@@ -1250,7 +1250,7 @@ async function handleRunBackendBenchmark() {
                 }}
               </p>
             </div>
-            <CheckCircle2 v-if="item.passed" class="size-4 shrink-0 text-primary-700" />
+            <CheckCircle2 v-if="item.passed" class="size-4 shrink-0 text-emerald-700" />
             <XCircle v-else class="size-4 shrink-0 text-red-600" />
           </div>
         </div>
@@ -1290,8 +1290,8 @@ async function handleRunBackendBenchmark() {
   width: 10px;
   height: 10px;
   border-radius: 9999px;
-  background-color: #059669;
-  box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.55);
+  background-color: #2563eb;
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55);
   animation: ai-pulse-ring 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
@@ -1301,13 +1301,13 @@ async function handleRunBackendBenchmark() {
 
 @keyframes ai-pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.55);
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55);
   }
   70% {
-    box-shadow: 0 0 0 9px rgba(5, 150, 105, 0);
+    box-shadow: 0 0 0 9px rgba(37, 99, 235, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(5, 150, 105, 0);
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
   }
 }
 
@@ -1322,22 +1322,22 @@ async function handleRunBackendBenchmark() {
 }
 
 :global(:root[data-theme="dark"]) .ai-live-dot {
-  background-color: #34d399;
-  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
+  background-color: #60a5fa;
+  box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.5);
 }
 
 :global(:root[data-theme="dark"]) .ai-step-done {
-  background-color: #162622;
+  background-color: #132238;
 }
 
 :global(:root[data-theme="dark"]) .ai-step-active {
-  background-color: rgba(16, 185, 129, 0.16);
-  border-color: #34d399;
+  background-color: rgba(59, 130, 246, 0.18);
+  border-color: #60a5fa;
 }
 
 :global(:root[data-theme="dark"]) .ai-timer-pill {
-  background-color: #13201d;
-  border-color: rgba(52, 211, 153, 0.35);
+  background-color: #101c2e;
+  border-color: rgba(96, 165, 250, 0.35);
   color: #e2e8f0;
 }
 
