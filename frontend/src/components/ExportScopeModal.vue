@@ -347,7 +347,7 @@ defineExpose({ open, close })
               <input
                 type="checkbox"
                 :checked="selectedIds.includes(item.id)"
-                class="size-4 accent-blue-700"
+                class="size-4 accent-emerald-700"
                 @change="toggleId(item.id)"
               />
               <span class="font-mono font-bold">{{ item.code }}</span>
@@ -370,7 +370,7 @@ defineExpose({ open, close })
               class="flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors"
               :class="
                 orientation === 'landscape'
-                  ? 'border-primary-700 bg-primary-50 text-primary-900'
+                  ? 'border-primary-700 bg-emerald-50 text-primary-900'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
               "
               @click="orientation = 'landscape'"
@@ -390,7 +390,7 @@ defineExpose({ open, close })
               class="flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors"
               :class="
                 orientation === 'portrait'
-                  ? 'border-primary-700 bg-primary-50 text-primary-900'
+                  ? 'border-primary-700 bg-emerald-50 text-primary-900'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
               "
               @click="orientation = 'portrait'"

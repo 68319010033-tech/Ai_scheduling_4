@@ -83,9 +83,9 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
 
     <!-- Small / Medium / Large Sample Cards -->
     <section class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-      <div class="card flex flex-col justify-between gap-3 border-blue-200 bg-primary-50">
+      <div class="card flex flex-col justify-between gap-3 border-emerald-200 bg-emerald-50/35">
         <div>
-          <span class="status-chip bg-primary-100 text-primary-900">{{ tr('ขนาดเล็ก', 'Small') }}</span>
+          <span class="status-chip bg-emerald-100 text-emerald-800">{{ tr('ขนาดเล็ก', 'Small') }}</span>
           <h2 class="mt-2 text-base font-bold">{{ tr('ชุดตัวอย่างเล็ก (3 กลุ่ม)', 'Small Sample (3 Groups)') }}</h2>
           <p class="mt-1 text-xs text-slate-600">
             {{ tr('8 ครู, 4 ห้อง, 10 วิชา (รวมโฮมรูม/กิจกรรม), 50 คาบ เหมาะสำหรับเริ่มต้นทดลองใช้งาน', '8 teachers, 4 rooms, 10 subjects (incl. homeroom/activity), 50 slots. Great for getting started.') }}
@@ -97,9 +97,9 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
         </button>
       </div>
 
-      <div class="card flex flex-col justify-between gap-3 border-blue-200 bg-primary-50">
+      <div class="card flex flex-col justify-between gap-3 border-emerald-200 bg-emerald-50/35">
         <div>
-          <span class="status-chip bg-primary-100 text-primary-900">{{ tr('ขนาดกลาง', 'Medium') }}</span>
+          <span class="status-chip bg-emerald-100 text-emerald-800">{{ tr('ขนาดกลาง', 'Medium') }}</span>
           <h2 class="mt-2 text-base font-bold">{{ tr('ชุดตัวอย่างกลาง (6 กลุ่ม)', 'Medium Sample (6 Groups)') }}</h2>
           <p class="mt-1 text-xs text-slate-600">
             {{ tr('16 ครู (หัวหน้าแผนก 3 คน), 8 ห้อง (ทฤษฎี/ปฏิบัติ), 16 วิชา เหมาะสำหรับทดลองกระจายภาระสอน', '16 teachers (3 Leaders), 8 rooms (Theory/Lab), 16 subjects for balanced scheduling.') }}
@@ -111,9 +111,9 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
         </button>
       </div>
 
-      <div class="card flex flex-col justify-between gap-3 border-blue-200 bg-primary-50">
+      <div class="card flex flex-col justify-between gap-3 border-emerald-200 bg-emerald-50/35">
         <div>
-          <span class="status-chip bg-primary-100 text-primary-900">{{ tr('ขนาดใหญ่', 'Large') }}</span>
+          <span class="status-chip bg-emerald-100 text-emerald-800">{{ tr('ขนาดใหญ่', 'Large') }}</span>
           <h2 class="mt-2 text-base font-bold">{{ tr('ชุดตัวอย่างใหญ่ (12 กลุ่ม)', 'Large Sample (12 Groups)') }}</h2>
           <p class="mt-1 text-xs text-slate-600">
             {{ tr('28 ครู (หัวหน้าแผนก 5 คน), 14 ห้อง, 24 วิชา จำลองตารางขนาดใหญ่ที่มีการใช้ห้องเรียนหนาแน่น', '28 teachers (5 Leaders), 14 rooms, 24 subjects simulating high room utilization.') }}
@@ -161,7 +161,7 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
         <article
           v-for="key in DATASET_ORDER"
           :key="key"
-          class="guide-schema-card flex flex-col justify-between gap-3.5 rounded-2xl border border-blue-200 bg-primary-50 p-4 transition-all hover:border-primary-600 hover:shadow-xs"
+          class="guide-schema-card flex flex-col justify-between gap-3.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/35 p-4 transition-all hover:border-primary-600/60 hover:shadow-xs"
         >
           <div>
             <p class="font-mono text-xs font-bold text-primary-700">{{ DATASET_SCHEMAS[key].fileName }}</p>
@@ -178,10 +178,10 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
             </div>
           </div>
 
-          <div class="flex items-center gap-2 border-t border-blue-200 pt-3">
+          <div class="flex items-center gap-2 border-t border-emerald-200/60 pt-3">
             <button
               type="button"
-              class="guide-preview-btn inline-flex min-h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-blue-300 bg-primary-100 px-2.5 py-1.5 text-xs font-bold text-primary-900 transition-colors hover:border-primary-700 hover:bg-primary-700 hover:text-white"
+              class="guide-preview-btn inline-flex min-h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-100/80 px-2.5 py-1.5 text-xs font-bold text-emerald-900 transition-colors hover:border-primary-700 hover:bg-primary-700 hover:text-white"
               @click="sampleModal?.open(key)"
             >
               <Eye class="size-3.5" />
@@ -189,7 +189,7 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
             </button>
             <button
               type="button"
-              class="guide-download-btn inline-flex min-h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-primary-600 hover:bg-primary-50 hover:text-primary-700"
+              class="guide-download-btn inline-flex min-h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-primary-600 hover:bg-emerald-50 hover:text-primary-800"
               @click="downloadSchemaSample(key)"
             >
               <Download class="size-3.5" />
@@ -222,7 +222,7 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
         <p class="section-label">{{ tr('เงื่อนไขเสริม (เลือกเปิด–ปิดได้)', 'OPTIONAL POLICY RULES') }}</p>
         <h2 class="mt-0.5 text-lg font-bold">{{ tr('เงื่อนไขเพิ่มเติม (A – E)', 'Additional Rules (A – E)') }}</h2>
         <ul class="mt-3 space-y-2 text-xs">
-          <li v-for="rule in SPECIAL_CONSTRAINTS_META" :key="rule.code" class="flex items-start gap-3 rounded-xl border border-blue-200 bg-primary-50 p-3.5">
+          <li v-for="rule in SPECIAL_CONSTRAINTS_META" :key="rule.code" class="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/35 p-3.5">
             <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary-700 font-mono text-sm font-bold text-white">
               {{ rule.code }}
             </span>
@@ -270,37 +270,37 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
 
 <style scoped>
 :global(:root[data-theme="dark"]) .guide-schema-card {
-  background-color: rgba(59, 130, 246, 0.1);
-  border-color: rgba(96, 165, 250, 0.3);
+  background-color: rgba(16, 185, 129, 0.08);
+  border-color: rgba(52, 211, 153, 0.28);
 }
 
 :global(:root[data-theme="dark"]) .guide-col-chip {
-  background-color: #0e1a2b;
-  border-color: #273e5e;
+  background-color: #101d1a;
+  border-color: #2b423b;
   color: #cbd5e1;
 }
 
 :global(:root[data-theme="dark"]) .guide-preview-btn {
-  background-color: rgba(59, 130, 246, 0.2);
-  border-color: rgba(96, 165, 250, 0.42);
-  color: #93c5fd;
+  background-color: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
 }
 
 :global(:root[data-theme="dark"]) .guide-preview-btn:hover {
-  background-color: #2563eb;
-  border-color: #3b82f6;
+  background-color: #059669;
+  border-color: #10b981;
   color: #ffffff;
 }
 
 :global(:root[data-theme="dark"]) .guide-download-btn {
-  background-color: #15243b;
-  border-color: #2b4264;
+  background-color: #182925;
+  border-color: #334f47;
   color: #e2e8f0;
 }
 
 :global(:root[data-theme="dark"]) .guide-download-btn:hover {
-  background-color: #1e3252;
-  border-color: #60a5fa;
+  background-color: #213832;
+  border-color: #34d399;
   color: #ffffff;
 }
 </style>

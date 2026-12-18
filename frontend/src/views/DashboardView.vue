@@ -174,27 +174,27 @@ function statusBadgeLabel(status) {
     </div>
 
     <!-- Next-Step Hero Banner -->
-    <section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-blue-950 via-blue-900 to-sky-800 p-6 text-white shadow-lg sm:p-9">
+    <section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-700 p-6 text-white shadow-lg sm:p-9">
       <CalendarRange
         class="pointer-events-none absolute -bottom-8 -right-6 size-48 text-white/10 sm:size-64"
         aria-hidden="true"
       />
       <div class="relative z-10 max-w-3xl">
-        <span class="status-chip border border-blue-300/30 bg-white/15 text-blue-100">
+        <span class="status-chip border border-emerald-300/30 bg-white/15 text-emerald-100">
           <Sparkles class="size-3.5" />
           <span>{{ nextStep.chip }}</span>
         </span>
         <h2 class="mt-3 text-2xl font-bold !text-white sm:text-3xl">
           {{ nextStep.title }}
         </h2>
-        <p class="mt-2 text-sm text-blue-100/90 sm:text-base">
+        <p class="mt-2 text-sm text-emerald-100/90 sm:text-base">
           {{ nextStep.desc }}
         </p>
 
         <div class="mt-6 flex flex-wrap items-center gap-3">
           <RouterLink
             :to="nextStep.primaryTo"
-            class="hero-primary-btn inline-flex min-h-11 items-center gap-2 rounded-xl border border-white bg-white px-5 py-2.5 text-sm font-bold text-blue-950 shadow-sm transition-colors hover:bg-blue-50"
+            class="hero-primary-btn inline-flex min-h-11 items-center gap-2 rounded-xl border border-white bg-white px-5 py-2.5 text-sm font-bold text-emerald-950 shadow-sm transition-colors hover:bg-emerald-50"
           >
             <span>{{ nextStep.primaryLabel }}</span>
             <ArrowRight class="size-4" />
@@ -214,7 +214,7 @@ function statusBadgeLabel(status) {
     <!-- Quick Guide Card -->
     <RouterLink
       to="/guide"
-      class="card mt-5 flex items-center justify-between gap-4 transition-colors hover:border-blue-300 hover:bg-primary-50"
+      class="card mt-5 flex items-center justify-between gap-4 transition-colors hover:border-emerald-300 hover:bg-emerald-50/40"
     >
       <div class="flex items-center gap-3.5">
         <div class="icon-tile">
@@ -308,7 +308,7 @@ function statusBadgeLabel(status) {
               {{ tr('สถานะไฟล์ข้อมูลทั้ง 7 ตาราง', 'Status of All 7 Data Files') }}
             </h2>
           </div>
-          <span class="status-chip bg-primary-50 text-primary-700">{{ readinessPercent }}%</span>
+          <span class="status-chip bg-emerald-50 text-emerald-800">{{ readinessPercent }}%</span>
         </div>
 
         <div class="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -325,7 +325,7 @@ function statusBadgeLabel(status) {
             class="flex items-center justify-between gap-3 py-2.5"
           >
             <div class="flex min-w-0 items-center gap-3">
-              <CheckCircle2 v-if="ws.datasetCounts[key] > 0" class="size-5 shrink-0 text-emerald-600" />
+              <CheckCircle2 v-if="ws.datasetCounts[key] > 0" class="size-5 shrink-0 text-primary-600" />
               <Circle v-else class="size-5 shrink-0 text-slate-300" />
               <div class="min-w-0">
                 <p class="truncate text-sm font-semibold text-slate-800">
@@ -376,7 +376,7 @@ function statusBadgeLabel(status) {
               :to="step.to"
               class="flex items-start justify-between gap-3 rounded-xl border p-3.5 transition-colors"
               :class="{
-                'border-blue-300 bg-primary-50': step.status === 'current',
+                'border-emerald-300 bg-emerald-50': step.status === 'current',
                 'border-slate-200 bg-white hover:bg-slate-50': step.status !== 'current',
               }"
             >
@@ -384,9 +384,8 @@ function statusBadgeLabel(status) {
                 <div
                   class="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold"
                   :class="{
-                    'bg-primary-700 text-white': step.status === 'current',
-                    'bg-emerald-600 text-white': step.status === 'done',
-                    'bg-primary-100 text-primary-700': step.status === 'available',
+                    'bg-primary-700 text-white': step.status === 'current' || step.status === 'done',
+                    'bg-emerald-100 text-emerald-800': step.status === 'available',
                     'bg-slate-100 text-slate-500': step.status === 'pending',
                   }"
                 >
@@ -401,8 +400,7 @@ function statusBadgeLabel(status) {
               <span
                 class="status-chip shrink-0"
                 :class="{
-                  'bg-emerald-100 text-emerald-800': step.status === 'done',
-                  'bg-primary-100 text-primary-900': step.status === 'current',
+                  'bg-emerald-100 text-emerald-800': step.status === 'done' || step.status === 'current',
                   'bg-sky-50 text-sky-700': step.status === 'available',
                   'bg-slate-100 text-slate-500': step.status === 'pending',
                 }"

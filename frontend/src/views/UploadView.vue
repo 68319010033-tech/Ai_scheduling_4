@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
         <div ref="sampleMenuRef" class="sm:relative">
           <button
             type="button"
-            class="sample-trigger-btn inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-blue-300 bg-primary-50 px-3 py-2 text-sm font-semibold text-primary-700 hover:border-primary-600 hover:bg-primary-100"
+            class="sample-trigger-btn inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-primary-700 hover:border-primary-600 hover:bg-emerald-100"
             :disabled="busy"
             :aria-expanded="sampleMenuOpen"
             @click="sampleMenuOpen = !sampleMenuOpen"
@@ -231,7 +231,7 @@ onBeforeUnmount(() => {
             <div v-for="sample in samples" :key="sample.id" class="flex items-center gap-1 border-t border-slate-100 py-1">
               <button
                 type="button"
-                class="sample-dropdown-item min-w-0 flex-1 cursor-pointer rounded-lg px-3 py-2 text-left hover:bg-primary-50"
+                class="sample-dropdown-item min-w-0 flex-1 cursor-pointer rounded-lg px-3 py-2 text-left hover:bg-emerald-50"
                 @click="sample.id === 'data_a' ? handleLoadBackendSample() : handleLoadSample({ size: sample.id })"
               >
                 <span class="block text-sm font-bold text-slate-800">{{ sample.label }}</span>
@@ -240,7 +240,7 @@ onBeforeUnmount(() => {
               <template v-if="auth.backendOnline">
                 <button
                   v-for="format in ['xlsx', 'zip']" :key="format" type="button"
-                  class="flex min-h-10 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold text-primary-700 hover:bg-primary-50"
+                  class="flex min-h-10 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold text-primary-700 hover:bg-emerald-50"
                   :aria-label="tr(`ดาวน์โหลด ${sample.label} ${format}`, `Download ${sample.label} ${format}`)"
                   @click="downloadFile(sample.id, format)"
                 >
@@ -275,7 +275,7 @@ onBeforeUnmount(() => {
     <section :inert="busy" class="mt-7 border-t border-slate-200/80 pt-6">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span class="text-sm font-bold text-slate-800">
-          <span v-if="ws.datasetFormat" class="status-chip mr-1 bg-primary-50 text-primary-700">{{ formatLabel(ws.datasetFormat) }}</span>
+          <span v-if="ws.datasetFormat" class="status-chip mr-1 bg-emerald-50 text-emerald-800">{{ formatLabel(ws.datasetFormat) }}</span>
           {{ tr(`สถานะทั้ง 7 ตาราง (${ws.loadedDatasetCount} / ${DATASET_ORDER.length})`, `7 Required Tables (${ws.loadedDatasetCount} / ${DATASET_ORDER.length})`) }}
         </span>
         <span
@@ -315,7 +315,7 @@ onBeforeUnmount(() => {
             :title="tr('คลิกเพื่ออัปโหลดหรือเปลี่ยนไฟล์นี้', 'Click to upload or replace this file')"
             @click="triggerSingleUpload(key)"
           >
-            <CheckCircle2 v-if="ws.datasetCounts[key] > 0" class="size-4.5 shrink-0 text-emerald-600" />
+            <CheckCircle2 v-if="ws.datasetCounts[key] > 0" class="size-4.5 shrink-0 text-primary-700" />
             <Circle v-else class="size-4.5 shrink-0 text-slate-300" />
             <div class="min-w-0">
               <p class="truncate font-mono text-xs font-bold text-slate-800">
@@ -323,7 +323,7 @@ onBeforeUnmount(() => {
               </p>
               <p class="truncate text-xs text-slate-500">
                 {{ tr(DATASET_SCHEMAS[key].titleTh, DATASET_SCHEMAS[key].titleEn) }}
-                <span v-if="ws.datasetCounts[key] > 0" class="font-semibold text-emerald-700">
+                <span v-if="ws.datasetCounts[key] > 0" class="font-semibold text-primary-700">
                   • {{ tr(`${ws.datasetCounts[key]} แถว`, `${ws.datasetCounts[key]} rows`) }}
                 </span>
               </p>
@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
           <div class="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              class="compact-action-btn inline-flex size-8 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:border-primary-600 hover:bg-primary-50 hover:text-primary-700"
+              class="compact-action-btn inline-flex size-8 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:border-primary-600 hover:bg-emerald-50 hover:text-primary-700"
               :aria-label="tr(`อัปโหลด ${DATASET_SCHEMAS[key].fileName}`, `Upload ${DATASET_SCHEMAS[key].fileName}`)"
               :title="ws.datasetCounts[key] > 0 ? tr('เปลี่ยนไฟล์', 'Replace') : tr('อัปโหลด', 'Upload')"
               @click="triggerSingleUpload(key)"
@@ -342,7 +342,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="compact-sample-btn inline-flex size-8 cursor-pointer items-center justify-center rounded-xl border border-blue-200 bg-primary-50 text-primary-700 transition-colors hover:border-primary-700 hover:bg-primary-700 hover:text-white"
+              class="compact-sample-btn inline-flex size-8 cursor-pointer items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 transition-colors hover:border-primary-700 hover:bg-primary-700 hover:text-white"
               :aria-label="tr(`ดูตัวอย่าง ${DATASET_SCHEMAS[key].fileName}`, `Preview ${DATASET_SCHEMAS[key].fileName}`)"
               :title="tr('ดูตัวอย่างโครงสร้างไฟล์', 'Preview schema & sample')"
               @click="sampleModal?.open(key)"
@@ -411,14 +411,14 @@ onBeforeUnmount(() => {
 }
 
 :global(:root[data-theme="dark"]) .sample-trigger-btn {
-  background-color: rgba(59, 130, 246, 0.16);
-  border-color: rgba(96, 165, 250, 0.42);
-  color: #93c5fd;
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
 }
 
 :global(:root[data-theme="dark"]) .sample-trigger-btn:hover {
-  background-color: rgba(59, 130, 246, 0.26);
-  border-color: #60a5fa;
+  background-color: rgba(16, 185, 129, 0.24);
+  border-color: #34d399;
 }
 
 :global(:root[data-theme="dark"]) .header-reset-btn {
@@ -434,12 +434,12 @@ onBeforeUnmount(() => {
 }
 
 :global(:root[data-theme="dark"]) .sample-dropdown-menu {
-  background-color: #101c2e;
-  border-color: #283f61;
+  background-color: #13211e;
+  border-color: #2d463f;
 }
 
 :global(:root[data-theme="dark"]) .sample-dropdown-item:hover {
-  background-color: rgba(59, 130, 246, 0.18);
+  background-color: rgba(16, 185, 129, 0.16);
 }
 
 :global(:root[data-theme="dark"]) .compact-file-loaded {
@@ -448,31 +448,31 @@ onBeforeUnmount(() => {
 }
 
 :global(:root[data-theme="dark"]) .compact-file-empty {
-  background-color: #132238;
-  border-color: #253a57;
+  background-color: #152320;
+  border-color: #2a403a;
 }
 
 :global(:root[data-theme="dark"]) .compact-action-btn {
-  background-color: #15243b;
-  border-color: #2b4264;
+  background-color: #182925;
+  border-color: #334f47;
   color: #cbd5e1;
 }
 
 :global(:root[data-theme="dark"]) .compact-action-btn:hover {
-  background-color: #1e3252;
-  border-color: #60a5fa;
+  background-color: #213832;
+  border-color: #34d399;
   color: #ffffff;
 }
 
 :global(:root[data-theme="dark"]) .compact-sample-btn {
-  background-color: rgba(59, 130, 246, 0.16);
-  border-color: rgba(96, 165, 250, 0.42);
-  color: #93c5fd;
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
 }
 
 :global(:root[data-theme="dark"]) .compact-sample-btn:hover {
-  background-color: #2563eb;
-  border-color: #3b82f6;
+  background-color: #059669;
+  border-color: #10b981;
   color: #ffffff;
 }
 

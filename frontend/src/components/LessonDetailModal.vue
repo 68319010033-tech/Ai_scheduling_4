@@ -226,9 +226,9 @@ defineExpose({ open, close })
       <!-- Body -->
       <div class="flex-1 space-y-4 overflow-y-auto p-6">
         <!-- Time & Timeslot Info -->
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-primary-50 px-4 py-3">
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/45 px-4 py-3">
           <div class="flex items-center gap-3">
-            <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-primary-700 border border-blue-200">
+            <div class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-primary-700 border border-emerald-200">
               <Clock class="size-5" />
             </div>
             <div>
@@ -317,7 +317,7 @@ defineExpose({ open, close })
               <p class="mt-0.5 text-xs text-slate-600">{{ entry.room_name }}</p>
               <p v-if="roomInfo" class="mt-2 text-[11px] text-slate-500">
                 {{ tr(`ประเภท: ${roomInfo.room_type}`, `Type: ${roomInfo.room_type}`) }}<br />
-                <span :class="capacityOk ? 'text-emerald-700 font-semibold' : 'text-red-600 font-semibold'">
+                <span :class="capacityOk ? 'text-primary-700 font-semibold' : 'text-red-600 font-semibold'">
                   {{
                     tr(
                       `ความจุ: ${groupInfo?.student_count || '-'}/${roomInfo.capacity} ที่นั่ง ${capacityOk ? '✓' : '✗'}`,

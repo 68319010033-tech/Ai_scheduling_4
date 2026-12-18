@@ -129,7 +129,7 @@ defineExpose({ ask, notify })
             class="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-xl"
             :class="{
               'bg-red-50 text-red-600': modalTone === 'error' || modalTone === 'danger',
-              'bg-primary-50 text-primary-700': modalTone === 'primary',
+              'bg-emerald-50 text-primary-700': modalTone === 'primary',
               'bg-sky-50 text-sky-700': modalTone === 'info',
             }"
           >

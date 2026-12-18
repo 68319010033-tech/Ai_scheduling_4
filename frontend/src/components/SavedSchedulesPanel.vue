@@ -250,7 +250,7 @@ defineExpose({ focusSaveInput, openLibraryModal })
         <button
           type="button"
           class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
-          :class="ws.savedSchedules.length > 0 ? 'border-blue-300 bg-primary-50 text-primary-900' : ''"
+          :class="ws.savedSchedules.length > 0 ? 'border-emerald-300 bg-emerald-50 text-primary-900' : ''"
           @click="openLibraryModal"
         >
           <FolderOpen class="size-3.5 text-primary-700" />
@@ -319,7 +319,7 @@ defineExpose({ focusSaveInput, openLibraryModal })
     <div
       v-if="savedNotice"
       role="status"
-      class="flex items-center gap-1.5 text-xs font-semibold text-emerald-700"
+      class="flex items-center gap-1.5 text-xs font-semibold text-primary-700"
     >
       <CheckCircle2 class="size-4 shrink-0" />
       <span>
@@ -343,7 +343,7 @@ defineExpose({ focusSaveInput, openLibraryModal })
           v-for="snap in recentItems"
           :key="snap.id"
           type="button"
-          class="inline-flex max-w-[240px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-primary-50 hover:text-primary-900"
+          class="inline-flex max-w-[240px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-900"
           :title="tr(`คลิกเพื่อเปิดใช้ ${snap.name}`, `Click to load ${snap.name}`)"
           @click="handleLoadSaved(snap)"
         >

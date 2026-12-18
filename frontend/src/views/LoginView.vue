@@ -223,7 +223,7 @@ onMounted(async () => {
     </div>
 
     <!-- Centered Auth Panel -->
-    <section class="auth-panel w-full max-w-[460px] rounded-2xl border border-blue-100 bg-white px-5 py-7 shadow-2xl sm:px-9 sm:py-9">
+    <section class="auth-panel w-full max-w-[460px] rounded-2xl border border-emerald-100 bg-white px-5 py-7 shadow-2xl sm:px-9 sm:py-9">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-3">
           <div class="inline-flex size-12 shrink-0 items-center justify-center rounded-2xl bg-primary-50 text-primary-700">
@@ -415,7 +415,7 @@ onMounted(async () => {
 <style scoped>
 .auth-page {
   --campus: url('../assets/school-courtyard.webp');
-  --campus-base: #0a192f;
+  --campus-base: #042e26;
   --controls-space: 5.25rem;
   background-color: var(--campus-base);
   /* Keep the form centered when space allows, with room for controls on short screens. */
@@ -429,15 +429,15 @@ onMounted(async () => {
   z-index: -1;
   pointer-events: none;
   background:
-    linear-gradient(180deg, rgb(10 25 47 / 32%), rgb(15 41 74 / 44%) 50%, rgb(8 19 36 / 78%)),
+    linear-gradient(180deg, rgb(3 40 34 / 28%), rgb(2 56 44 / 36%) 50%, rgb(1 37 29 / 74%)),
     var(--campus) 21% 44% / cover no-repeat;
 }
 
-:global(:root[data-theme="dark"]) .auth-page {
-  --campus-base: #060d1a;
+html[data-theme="dark"] .auth-page {
+  --campus-base: #061a16;
 }
 
-:global(:root[data-theme="dark"]) .auth-page::before {
+html[data-theme="dark"] .auth-page::before {
   opacity: 0.52;
 }
 
@@ -457,7 +457,7 @@ onMounted(async () => {
     bottom: auto;
     height: 100vw;
     background:
-      linear-gradient(180deg, rgb(10 25 47 / 30%), rgb(15 41 74 / 42%) 35%, var(--campus-base)),
+      linear-gradient(180deg, rgb(3 40 34 / 26%), rgb(2 56 44 / 36%) 35%, var(--campus-base)),
       var(--campus) left top / cover no-repeat;
   }
 }

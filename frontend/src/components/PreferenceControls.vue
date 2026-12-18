@@ -19,7 +19,7 @@ defineProps({
   <div
     class="inline-flex items-center gap-2"
     :class="{
-      'rounded-xl border border-white/15 bg-blue-950/85 p-1.5 backdrop-blur-md shadow-lg': variant === 'floating',
+      'rounded-xl border border-white/15 bg-emerald-950/80 p-1.5 backdrop-blur-md shadow-lg': variant === 'floating',
       'w-full justify-between rounded-xl border border-white/15 bg-white/10 p-1.5': variant === 'sidebar',
     }"
   >
@@ -29,7 +29,7 @@ defineProps({
       class="inline-flex items-center rounded-lg p-0.5 text-xs font-semibold"
       :class="{
         'border border-slate-200 bg-slate-100': variant === 'surface',
-        'bg-black/20 text-blue-100': variant === 'sidebar' || variant === 'floating',
+        'bg-black/20 text-emerald-100': variant === 'sidebar' || variant === 'floating',
       }"
     >
       <button
@@ -40,10 +40,10 @@ defineProps({
           lang === 'th'
             ? variant === 'surface'
               ? 'bg-primary-700 text-white shadow-xs'
-              : 'bg-blue-200 text-blue-950 font-bold'
+              : 'bg-emerald-200 text-green-950 font-bold'
             : variant === 'surface'
               ? 'text-slate-600 hover:text-slate-900'
-              : 'text-blue-100/80 hover:text-white',
+              : 'text-emerald-100/80 hover:text-white',
         ]"
         :aria-pressed="lang === 'th'"
         @click="setLang('th')"
@@ -58,10 +58,10 @@ defineProps({
           lang === 'en'
             ? variant === 'surface'
               ? 'bg-primary-700 text-white shadow-xs'
-              : 'bg-blue-200 text-blue-950 font-bold'
+              : 'bg-emerald-200 text-green-950 font-bold'
             : variant === 'surface'
               ? 'text-slate-600 hover:text-slate-900'
-              : 'text-blue-100/80 hover:text-white',
+              : 'text-emerald-100/80 hover:text-white',
         ]"
         :aria-pressed="lang === 'en'"
         @click="setLang('en')"
@@ -77,7 +77,7 @@ defineProps({
         compact ? 'size-8' : 'h-8 px-2.5',
         variant === 'surface'
           ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-          : 'border border-white/15 bg-white/10 text-blue-50 hover:bg-white/20',
+          : 'border border-white/15 bg-white/10 text-emerald-50 hover:bg-white/20',
       ]"
       :aria-pressed="isDark"
       :aria-label="isDark ? tr('สลับเป็นโหมดสว่าง', 'Switch to light mode') : tr('สลับเป็นโหมดมืด', 'Switch to dark mode')"

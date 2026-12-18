@@ -163,7 +163,7 @@ defineExpose({ open, close })
             <span
               v-for="col in activeSchema.columns"
               :key="col"
-              class="rounded-lg border border-blue-200 bg-primary-50 px-2.5 py-1 font-mono text-xs font-semibold text-primary-900"
+              class="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono text-xs font-semibold text-emerald-800"
             >
               {{ col }}
               <span class="font-sans font-normal opacity-80">
