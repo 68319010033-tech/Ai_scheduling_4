@@ -5,6 +5,7 @@ import {
   buildSchedulingErrorReport,
 } from '../src/lib/scheduleDiagnostics.js'
 import {
+  formatCustomConstraintLabel,
   getSpecialEmptyCellBadge,
   matchesSpecialRuleFilter,
 } from '../src/lib/timetableFormat.js'
@@ -170,14 +171,36 @@ test('matchesSpecialRuleFilter & getSpecialEmptyCellBadge evaluate Rules A–E a
   assert.ok(badgeB)
   assert.equal(badgeB.tone, 'emerald')
 
-  // Custom teacher unavailability empty badge
+  // Custom teacher unavailability empty badge (both generic and per-id with note)
+  const customList = [
+    { id: 'u1', type: 'teacher_unavailable', targetId: 'T1', day: 'Wed', period: '', note: 'ประชุมแผนก', enabled: true },
+    { id: 'u2', type: 'teacher_unavailable', targetId: 'T2', day: 'Thu', period: '3', enabled: true },
+  ]
   const badgeCustom = getSpecialEmptyCellBadge('Wed', 3, {
-    activeFilter: 'rule_custom',
+    activeFilter: 'custom:u1',
     mode: 'teacher',
     entity: { id: 'T1' },
     datasets: BASE_DATASETS,
-    customConstraints: [{ id: 'u1', type: 'teacher_unavailable', targetId: 'T1', day: 'Wed', period: '', enabled: true }],
+    customConstraints: customList,
   })
   assert.ok(badgeCustom)
   assert.equal(badgeCustom.tone, 'amber')
+  assert.equal(badgeCustom.th, 'ประชุมแผนก')
+
+  const badgeOther = getSpecialEmptyCellBadge('Wed', 3, {
+    activeFilter: 'custom:u2',
+    mode: 'teacher',
+    entity: { id: 'T1' },
+    datasets: BASE_DATASETS,
+    customConstraints: customList,
+  })
+  assert.equal(badgeOther, null)
+
+  const infoWithNote = formatCustomConstraintLabel(customList[0], BASE_DATASETS, false)
+  assert.match(infoWithNote.label, /ประชุมแผนก/)
+  assert.equal(infoWithNote.targetMode, 'teacher')
+  assert.equal(infoWithNote.targetId, 'T1')
+
+  const infoNoNote = formatCustomConstraintLabel(customList[1], BASE_DATASETS, false)
+  assert.match(infoNoNote.label, /ครู T2 \(Teacher Two\) ไม่ว่าง วันพฤหัสบดี \(คาบ 3\)/)
 })
