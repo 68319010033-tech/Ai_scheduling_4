@@ -409,80 +409,82 @@ onBeforeUnmount(() => {
 .animate-fade-in {
   animation: fade-in 0.35s ease;
 }
+</style>
 
-:global(:root[data-theme="dark"]) .sample-trigger-btn {
+<style>
+:root[data-theme="dark"] .sample-trigger-btn {
   background-color: rgba(16, 185, 129, 0.16);
   border-color: rgba(52, 211, 153, 0.42);
   color: #6ee7b7;
 }
 
-:global(:root[data-theme="dark"]) .sample-trigger-btn:hover {
+:root[data-theme="dark"] .sample-trigger-btn:hover {
   background-color: rgba(16, 185, 129, 0.24);
   border-color: #34d399;
 }
 
-:global(:root[data-theme="dark"]) .header-reset-btn {
+:root[data-theme="dark"] .header-reset-btn {
   background-color: rgba(244, 63, 94, 0.16);
   border-color: rgba(251, 113, 133, 0.4);
   color: #fda4af;
 }
 
-:global(:root[data-theme="dark"]) .header-reset-btn:hover {
+:root[data-theme="dark"] .header-reset-btn:hover {
   background-color: #e11d48;
   border-color: #f43f5e;
   color: #ffffff;
 }
 
-:global(:root[data-theme="dark"]) .sample-dropdown-menu {
+:root[data-theme="dark"] .sample-dropdown-menu {
   background-color: #13211e;
   border-color: #2d463f;
 }
 
-:global(:root[data-theme="dark"]) .sample-dropdown-item:hover {
+:root[data-theme="dark"] .sample-dropdown-item:hover {
   background-color: rgba(16, 185, 129, 0.16);
 }
 
-:global(:root[data-theme="dark"]) .compact-file-loaded {
+:root[data-theme="dark"] .compact-file-loaded {
   background-color: rgba(16, 185, 129, 0.12);
   border-color: rgba(52, 211, 153, 0.35);
 }
 
-:global(:root[data-theme="dark"]) .compact-file-empty {
+:root[data-theme="dark"] .compact-file-empty {
   background-color: #152320;
   border-color: #2a403a;
 }
 
-:global(:root[data-theme="dark"]) .compact-action-btn {
+:root[data-theme="dark"] .compact-action-btn {
   background-color: #182925;
   border-color: #334f47;
   color: #cbd5e1;
 }
 
-:global(:root[data-theme="dark"]) .compact-action-btn:hover {
+:root[data-theme="dark"] .compact-action-btn:hover {
   background-color: #213832;
   border-color: #34d399;
   color: #ffffff;
 }
 
-:global(:root[data-theme="dark"]) .compact-sample-btn {
+:root[data-theme="dark"] .compact-sample-btn {
   background-color: rgba(16, 185, 129, 0.16);
   border-color: rgba(52, 211, 153, 0.4);
   color: #6ee7b7;
 }
 
-:global(:root[data-theme="dark"]) .compact-sample-btn:hover {
+:root[data-theme="dark"] .compact-sample-btn:hover {
   background-color: #059669;
   border-color: #10b981;
   color: #ffffff;
 }
 
-:global(:root[data-theme="dark"]) .compact-delete-btn {
+:root[data-theme="dark"] .compact-delete-btn {
   background-color: rgba(244, 63, 94, 0.16);
   border-color: rgba(251, 113, 133, 0.4);
   color: #fda4af;
 }
 
-:global(:root[data-theme="dark"]) .compact-delete-btn:hover {
+:root[data-theme="dark"] .compact-delete-btn:hover {
   background-color: #e11d48;
   border-color: #f43f5e;
   color: #ffffff;

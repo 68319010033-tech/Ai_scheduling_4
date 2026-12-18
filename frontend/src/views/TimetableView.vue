@@ -28,6 +28,8 @@ import {
   formatFilterOptionLabel,
   getEntitiesByMode,
   getEntriesForEntity,
+  matchesSpecialRuleFilter,
+  SPECIAL_RULE_FILTER_META,
 } from '../lib/timetableFormat'
 import { useWorkspaceStore } from '../stores/workspace'
 
@@ -106,6 +108,59 @@ const filterChips = computed(() => [
   { key: 'afternoon', label: tr('ช่วงบ่าย (6–10)', 'Afternoon (6–10)') },
   { key: 'moved', label: tr('ที่ย้ายเอง', 'Manually Moved') },
 ])
+
+const activeSpecialRuleCodes = computed(() => {
+  const raw = ws.scheduleResult?.specialRules
+  const list = Array.isArray(raw) ? raw : ws.specialRules || []
+  const order = ['A', 'B', 'C', 'D', 'E']
+  return order.filter((code) => list.includes(code))
+})
+
+const specialRuleFilterChips = computed(() => {
+  const chips = activeSpecialRuleCodes.value
+    .map((code) => SPECIAL_RULE_FILTER_META[code])
+    .filter(Boolean)
+    .map((meta) => ({
+      key: meta.key,
+      code: meta.code,
+      label: tr(meta.labelTh, meta.labelEn),
+      hint: tr(meta.hintTh, meta.hintEn),
+    }))
+
+  if (ws.enabledCustomConstraintsCount > 0) {
+    const customMeta = SPECIAL_RULE_FILTER_META.CUSTOM
+    chips.push({
+      key: customMeta.key,
+      code: customMeta.code,
+      label: tr(
+        `${customMeta.labelTh} (${ws.enabledCustomConstraintsCount})`,
+        `${customMeta.labelEn} (${ws.enabledCustomConstraintsCount})`,
+      ),
+      hint: tr(customMeta.hintTh, customMeta.hintEn),
+    })
+  }
+  return chips
+})
+
+const activeSpecialRuleChip = computed(
+  () => specialRuleFilterChips.value.find((c) => c.key === activeFilter.value) || null,
+)
+
+const activeSpecialRuleMatchCount = computed(() => {
+  if (!activeSpecialRuleChip.value) return 0
+  return activeEntries.value.filter((entry) =>
+    matchesSpecialRuleFilter(entry, activeFilter.value, {
+      datasets: ws.datasets,
+      customConstraints: ws.customConstraints,
+    }),
+  ).length
+})
+
+watch(specialRuleFilterChips, (chips) => {
+  if (activeFilter.value.startsWith('rule_') && !chips.some((c) => c.key === activeFilter.value)) {
+    activeFilter.value = 'all'
+  }
+})
 
 function secondaryFilterLabel() {
   if (mode.value === 'teacher') return tr('ทุกตำแหน่งครู', 'All Roles')
@@ -448,6 +503,58 @@ async function handleExportPng() {
             @click="activeFilter = chip.key"
           >
             {{ chip.label }}
+          </button>
+        </div>
+
+        <!-- Special Rules Applied During AI Generation (Interactive Filter Chips) -->
+        <div class="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+          <span class="mr-1 inline-flex items-center gap-1 text-xs font-semibold text-primary-700">
+            <Sparkles class="size-3.5" />
+            <span>{{ tr('เงื่อนไขพิเศษที่เลือก (AI):', 'Active AI Special Rules:') }}</span>
+          </span>
+
+          <template v-if="specialRuleFilterChips.length > 0">
+            <button
+              v-for="chip in specialRuleFilterChips"
+              :key="chip.key"
+              type="button"
+              class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-colors"
+              :class="
+                activeFilter === chip.key
+                  ? 'border-primary-700 bg-primary-700 text-white'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-primary-600 hover:bg-emerald-100'
+              "
+              :aria-pressed="activeFilter === chip.key"
+              @click="activeFilter = activeFilter === chip.key ? 'all' : chip.key"
+            >
+              {{ chip.label }}
+            </button>
+          </template>
+          <span
+            v-else
+            class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-500"
+          >
+            {{ tr('ใช้เฉพาะกฎพื้นฐาน H1–H10 (ไม่ได้เปิดเงื่อนไขเสริม A–E)', 'Core H1–H10 only (no optional A–E enabled)') }}
+          </span>
+        </div>
+
+        <!-- Contextual Explanation Strip when a Special Rule Filter is Active -->
+        <div
+          v-if="activeSpecialRuleChip"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900"
+        >
+          <p class="font-medium">
+            {{ activeSpecialRuleChip.hint }}
+            <span class="ml-1 font-bold tabular-nums">
+              ({{ tr(`พบ ${activeSpecialRuleMatchCount} คาบในตารางนี้`, `${activeSpecialRuleMatchCount} matching period(s) in this view`) }})
+            </span>
+          </p>
+          <button
+            type="button"
+            class="cursor-pointer font-bold text-primary-700 hover:underline"
+            @click="activeFilter = 'all'"
+          >
+            {{ tr('แสดงทั้งหมด', 'Show All') }}
           </button>
         </div>
       </section>

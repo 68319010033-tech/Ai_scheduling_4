@@ -268,37 +268,37 @@ async function handleLoadSample({ size, withFormattingDefects = false }) {
   </div>
 </template>
 
-<style scoped>
-:global(:root[data-theme="dark"]) .guide-schema-card {
+<style>
+:root[data-theme="dark"] .guide-schema-card {
   background-color: rgba(16, 185, 129, 0.08);
   border-color: rgba(52, 211, 153, 0.28);
 }
 
-:global(:root[data-theme="dark"]) .guide-col-chip {
+:root[data-theme="dark"] .guide-col-chip {
   background-color: #101d1a;
   border-color: #2b423b;
   color: #cbd5e1;
 }
 
-:global(:root[data-theme="dark"]) .guide-preview-btn {
+:root[data-theme="dark"] .guide-preview-btn {
   background-color: rgba(16, 185, 129, 0.18);
   border-color: rgba(52, 211, 153, 0.42);
   color: #6ee7b7;
 }
 
-:global(:root[data-theme="dark"]) .guide-preview-btn:hover {
+:root[data-theme="dark"] .guide-preview-btn:hover {
   background-color: #059669;
   border-color: #10b981;
   color: #ffffff;
 }
 
-:global(:root[data-theme="dark"]) .guide-download-btn {
+:root[data-theme="dark"] .guide-download-btn {
   background-color: #182925;
   border-color: #334f47;
   color: #e2e8f0;
 }
 
-:global(:root[data-theme="dark"]) .guide-download-btn:hover {
+:root[data-theme="dark"] .guide-download-btn:hover {
   background-color: #213832;
   border-color: #34d399;
   color: #ffffff;

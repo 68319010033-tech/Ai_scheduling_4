@@ -433,14 +433,6 @@ onMounted(async () => {
     var(--campus) 21% 44% / cover no-repeat;
 }
 
-html[data-theme="dark"] .auth-page {
-  --campus-base: #061a16;
-}
-
-html[data-theme="dark"] .auth-page::before {
-  opacity: 0.52;
-}
-
 @media (max-width: 700px), (max-width: 1024px) and (orientation: landscape) {
   .auth-page {
     --campus: url('../assets/school-courtyard-small.webp');
@@ -460,5 +452,15 @@ html[data-theme="dark"] .auth-page::before {
       linear-gradient(180deg, rgb(3 40 34 / 26%), rgb(2 56 44 / 36%) 35%, var(--campus-base)),
       var(--campus) left top / cover no-repeat;
   }
+}
+</style>
+
+<style>
+:root[data-theme="dark"] .auth-page {
+  --campus-base: #061a16;
+}
+
+:root[data-theme="dark"] .auth-page::before {
+  opacity: 0.52;
 }
 </style>
