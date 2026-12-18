@@ -1,4 +1,4 @@
-import { DAY_ORDER } from './schemas.js'
+import { DAY_LABELS, DAY_ORDER } from './schemas.js'
 import { validateScheduleResult } from './scheduleValidator.js'
 
 /**
@@ -1143,12 +1143,13 @@ export function evaluateBlockMoveTarget(entries, movingEntries, targetDay, targe
   const others = (entries || []).filter((e) => !movingIdSet.has(e.id))
 
   // Daily load limits (H3 & H9) after moving the entire block
+  const dayTh = DAY_LABELS[targetDay]?.th || targetDay
   const groupDayExisting = others.filter((e) => e.group_id === primary.group_id && e.day === targetDay).length
   if (groupDayExisting + span > 8) {
     return {
       valid: false,
-      reasonTh: `กลุ่ม ${primary.group_id} จะเกิน 8 คาบในวัน${targetDay}`,
-      reasonEn: `Group ${primary.group_id} would exceed 8 periods/day`,
+      reasonTh: `กลุ่มเรียนเกิน 8 คาบ/วัน (วัน${dayTh})`,
+      reasonEn: `Group exceeds 8 periods on ${targetDay}`,
     }
   }
 
@@ -1156,8 +1157,8 @@ export function evaluateBlockMoveTarget(entries, movingEntries, targetDay, targe
   if (teacherDayExisting + span > 6) {
     return {
       valid: false,
-      reasonTh: `ครู ${primary.teacher_name || primary.teacher_id} จะสอนเกิน 6 คาบในวัน${targetDay}`,
-      reasonEn: `Teacher ${primary.teacher_name || primary.teacher_id} would exceed 6 periods/day`,
+      reasonTh: `ครูสอนเกิน 6 คาบ/วัน (วัน${dayTh})`,
+      reasonEn: `Teacher exceeds 6 periods on ${targetDay}`,
     }
   }
 
