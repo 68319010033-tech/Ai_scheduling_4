@@ -227,172 +227,34 @@ function buildPageHtml({ entity, mode, entityEntries, datasets, timeslots, meta,
   `
 }
 
-function buildPortraitPageHtml({ entity, mode, entityEntries, datasets, timeslots, meta, isEn, splitBreaks }) {
-  const { periods, rows } = buildGridMatrix(entityEntries, timeslots, {
-    mergeAdjacent: true,
-    splitBreaks: splitBreaks || [],
+async function rotateDataUrl90CCW(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onerror = () => reject(new Error('ROTATE_IMAGE_FAILED'))
+    img.onload = () => {
+      const w = img.naturalWidth || img.width
+      const h = img.naturalHeight || img.height
+      const canvas = document.createElement('canvas')
+      canvas.width = h
+      canvas.height = w
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        reject(new Error('CANVAS_UNAVAILABLE'))
+        return
+      }
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.translate(0, w)
+      ctx.rotate(-Math.PI / 2)
+      ctx.drawImage(img, 0, 0)
+      resolve({
+        dataUrl: canvas.toDataURL('image/png'),
+        width: canvas.width,
+        height: canvas.height,
+      })
+    }
+    img.src = dataUrl
   })
-  const summary = buildFormalEntitySummary(entityEntries, datasets?.subject || [])
-  const header = buildFormalEntityHeader({
-    entity,
-    mode,
-    datasets,
-    entityEntries,
-    meta,
-    isEn,
-  })
-
-  const sumCols = isEn
-    ? ['Code', 'Subject Name', 'T', 'P', 'C', 'H']
-    : ['รหัสวิชา', 'ชื่อรายวิชา', 'ท', 'ป', 'น', 'ช']
-
-  const summaryRowsHtml = summary.rows
-    .map(
-      (s) => `
-      <tr style="height:21px;">
-        <td style="border:1px solid #000;padding:2px 5px;text-align:center;white-space:nowrap;">${escapeHtml(s.subject_id)}</td>
-        <td style="border:1px solid #000;padding:2px 6px;text-align:left;">${escapeHtml(s.subject_name)}</td>
-        <td style="border:1px solid #000;padding:2px 4px;text-align:center;">${s.theory}</td>
-        <td style="border:1px solid #000;padding:2px 4px;text-align:center;">${s.practice}</td>
-        <td style="border:1px solid #000;padding:2px 4px;text-align:center;">${s.credit}</td>
-        <td style="border:1px solid #000;padding:2px 4px;text-align:center;">${s.hours}</td>
-      </tr>
-    `,
-    )
-    .join('')
-
-  const totalRowHtml = `
-    <tr style="height:22px;font-weight:700;">
-      <td colspan="2" style="border:1px solid #000;padding:2px 6px;text-align:center;font-weight:700;">${isEn ? 'Total' : 'รวม'}</td>
-      <td style="border:1px solid #000;padding:2px 4px;text-align:center;font-weight:700;">${summary.totals.theory}</td>
-      <td style="border:1px solid #000;padding:2px 4px;text-align:center;font-weight:700;">${summary.totals.practice}</td>
-      <td style="border:1px solid #000;padding:2px 4px;text-align:center;font-weight:700;">${summary.totals.credit}</td>
-      <td style="border:1px solid #000;padding:2px 4px;text-align:center;font-weight:700;">${summary.totals.hours}</td>
-    </tr>
-  `
-
-  const infoGridHtml = header.infoRows
-    .map(
-      (r) => `
-      <div style="display:flex;gap:6px;font-size:11.5px;line-height:1.35;">
-        <span style="font-weight:700;white-space:nowrap;">${escapeHtml(r.label)}:</span>
-        <span>${escapeHtml(r.value)}</span>
-      </div>
-    `,
-    )
-    .join('')
-
-  const logoHtml = meta?.logoDataUrl
-    ? `<img src="${meta.logoDataUrl}" alt="logo" style="width:60px;height:60px;object-fit:contain;flex-shrink:0;" />`
-    : ''
-
-  const gridHeaderHtml = periods
-    .map(
-      (p) => `
-      <th style="border:1px solid #000;padding:4px 1px;text-align:center;vertical-align:middle;background:#ffffff;">
-        <div style="font-size:11px;font-weight:700;line-height:1.15;">${p.period}</div>
-        <div style="font-size:8.5px;font-weight:700;line-height:1.15;margin-top:1px;">${escapeHtml(p.start)}-${escapeHtml(p.end)}</div>
-      </th>
-    `,
-    )
-    .join('')
-
-  const gridBodyHtml = rows
-    .map((dayRow) => {
-      const dayLabel = formatDayFull(dayRow.day, isEn)
-      const cellsHtml = dayRow.cells
-        .map((c) => {
-          const spanAttr = c.colspan > 1 ? ` colspan="${c.colspan}"` : ''
-          if (!c.entry) {
-            if (c.period === 5) {
-              return `<td${spanAttr} style="border:1px solid #000;padding:3px 2px;height:86px;text-align:center;vertical-align:middle;font-size:12px;font-weight:700;background:#ffffff;">${isEn ? 'Break' : 'พัก'}</td>`
-            }
-            return `<td${spanAttr} style="border:1px solid #000;padding:3px 2px;height:86px;background:#ffffff;"></td>`
-          }
-          const [l1, l2, l3] = formatFormalCellLines(c.entry, mode)
-          return `
-            <td${spanAttr} style="border:1px solid #000;padding:3px 2px;height:86px;text-align:center;vertical-align:middle;background:#ffffff;">
-              <div style="font-size:9.5px;font-weight:700;line-height:1.2;color:#000000;word-break:break-word;">${escapeHtml(l1)}</div>
-              <div style="font-size:9.5px;font-weight:500;line-height:1.2;color:#000000;margin-top:3px;word-break:break-word;">${escapeHtml(l2)}</div>
-              <div style="font-size:9px;font-weight:400;line-height:1.2;color:#000000;margin-top:3px;word-break:break-word;">${escapeHtml(l3)}</div>
-            </td>
-          `
-        })
-        .join('')
-
-      return `
-        <tr>
-          <th style="border:1px solid #000;padding:4px 3px;text-align:center;vertical-align:middle;font-size:11px;font-weight:700;white-space:nowrap;background:#ffffff;">
-            ${escapeHtml(dayLabel)}
-          </th>
-          ${cellsHtml}
-        </tr>
-      `
-    })
-    .join('')
-
-  return `
-    <div class="pdf-page" style="width:794px;min-height:1122px;box-sizing:border-box;padding:24px 24px;background:#ffffff;color:#000000;font-family:'Sarabun','TH Sarabun New','Noto Sans Thai',sans-serif;">
-      <!-- Portrait Header: Logo + Institution + Metadata -->
-      <div style="border:1.5px solid #000;padding:10px 14px;margin-bottom:10px;">
-        <div style="display:flex;align-items:center;gap:12px;">
-          ${logoHtml}
-          <div style="flex:1;text-align:center;">
-            <div style="font-size:17px;font-weight:700;line-height:1.25;color:#000000;">${escapeHtml(header.institution)}</div>
-            <div style="font-size:14px;font-weight:700;line-height:1.25;margin-top:2px;color:#000000;">${escapeHtml(header.docTitle)}</div>
-            ${
-              header.effectiveDate
-                ? `<div style="font-size:11px;font-weight:600;line-height:1.25;margin-top:2px;color:#000000;">${escapeHtml(header.effectiveDate)}</div>`
-                : ''
-            }
-          </div>
-          ${logoHtml ? '<div style="width:60px;flex-shrink:0;"></div>' : ''}
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;border-top:1px solid #000;margin-top:8px;padding-top:8px;">
-          ${infoGridHtml}
-        </div>
-      </div>
-
-      <!-- Portrait Subject Summary Table -->
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1.5px solid #000;font-size:11px;margin-bottom:12px;color:#000000;">
-        <colgroup>
-          <col style="width:17%;" />
-          <col style="width:55%;" />
-          <col style="width:7%;" />
-          <col style="width:7%;" />
-          <col style="width:7%;" />
-          <col style="width:7%;" />
-        </colgroup>
-        <thead>
-          <tr style="height:24px;font-weight:700;">
-            ${sumCols
-              .map(
-                (lbl) =>
-                  `<th style="border:1px solid #000;padding:2px 4px;text-align:center;font-weight:700;background:#ffffff;">${escapeHtml(lbl)}</th>`,
-              )
-              .join('')}
-          </tr>
-        </thead>
-        <tbody>
-          ${summaryRowsHtml}
-          ${totalRowHtml}
-        </tbody>
-      </table>
-
-      <!-- Portrait Full-Width Timetable Grid -->
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1.5px solid #000;color:#000000;">
-        <thead>
-          <tr>
-            <th style="border:1px solid #000;padding:4px 2px;text-align:center;vertical-align:middle;width:62px;font-size:10px;font-weight:700;background:#ffffff;">
-              ${isEn ? 'Day/Time' : 'วัน/คาบ'}
-            </th>
-            ${gridHeaderHtml}
-          </tr>
-        </thead>
-        <tbody>${gridBodyHtml}</tbody>
-      </table>
-    </div>
-  `
 }
 
 async function waitForImages(container) {
@@ -446,8 +308,9 @@ export async function exportTimetablePdf({
     for (let i = 0; i < entities.length; i += 1) {
       const entity = entities[i]
       const entityEntries = getEntriesForEntity(entries, mode, entity.id)
-      const renderFn = pdfOrientation === 'portrait' ? buildPortraitPageHtml : buildPageHtml
-      stage.innerHTML = renderFn({
+      // Always render the wide formal horizontal timetable layout;
+      // when Portrait paper is selected, rotate it 90° CCW so the landscape table fills the vertical A4 sheet.
+      stage.innerHTML = buildPageHtml({
         entity,
         mode,
         entityEntries,
@@ -461,15 +324,24 @@ export async function exportTimetablePdf({
       await waitForImages(stage)
 
       const pageEl = stage.querySelector('.pdf-page')
-      const dataUrl = await toPng(pageEl, {
+      let finalDataUrl = await toPng(pageEl, {
         cacheBust: true,
         pixelRatio: 2,
         backgroundColor: '#ffffff',
       })
+      let imgW = pageEl.offsetWidth
+      let imgH = Math.max(1, pageEl.offsetHeight)
+
+      if (pdfOrientation === 'portrait') {
+        const rotated = await rotateDataUrl90CCW(finalDataUrl)
+        finalDataUrl = rotated.dataUrl
+        imgW = rotated.width
+        imgH = Math.max(1, rotated.height)
+      }
 
       if (i > 0) pdf.addPage('a4', pdfOrientation)
 
-      const imgRatio = pageEl.offsetWidth / Math.max(1, pageEl.offsetHeight)
+      const imgRatio = imgW / imgH
       const boxRatio = pageWidthMm / pageHeightMm
       let renderW = pageWidthMm
       let renderH = pageHeightMm
@@ -481,7 +353,7 @@ export async function exportTimetablePdf({
       const xOffset = (pageWidthMm - renderW) / 2
       const yOffset = (pageHeightMm - renderH) / 2
 
-      pdf.addImage(dataUrl, 'PNG', xOffset, yOffset, renderW, renderH, undefined, 'FAST')
+      pdf.addImage(finalDataUrl, 'PNG', xOffset, yOffset, renderW, renderH, undefined, 'FAST')
     }
 
     const pdfBlob = pdf.output('blob')

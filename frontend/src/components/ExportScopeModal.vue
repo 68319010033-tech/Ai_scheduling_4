@@ -399,7 +399,7 @@ defineExpose({ open, close })
               />
               <div class="min-w-0">
                 <p class="text-xs font-bold">{{ tr('แนวตั้ง (Portrait)', 'Portrait') }}</p>
-                <p class="text-[10px] opacity-80">{{ tr('เหมาะสำหรับติดบอร์ด / แฟ้มแนวตั้ง', 'Great for portrait binders & boards') }}</p>
+                <p class="text-[10px] opacity-80">{{ tr('กระดาษ A4 แนวตั้ง • หมุนตารางแนวนอน 90° เต็มหน้า', 'Portrait A4 sheet • Landscape table rotated 90°') }}</p>
               </div>
             </button>
           </div>
