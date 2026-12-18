@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   analyzeScheduleFeasibility,
   buildSchedulingErrorReport,
+  previewRuleCompatibility,
 } from '../src/lib/scheduleDiagnostics.js'
 import {
   formatCustomConstraintLabel,
@@ -203,4 +204,80 @@ test('matchesSpecialRuleFilter & getSpecialEmptyCellBadge evaluate Rules A–E a
 
   const infoNoNote = formatCustomConstraintLabel(customList[1], BASE_DATASETS, false)
   assert.match(infoNoNote.label, /ครู T2 \(Teacher Two\) ไม่ว่าง วันพฤหัสบดี \(คาบ 3\)/)
+})
+
+test('previewRuleCompatibility flags impossible rules BEFORE toggling them ON and detects A+D+E Lab bottlenecks', () => {
+  // Even with NO special rules active yet, previewRuleCompatibility warns that A, C, and D will fail on BASE_DATASETS
+  const preview = previewRuleCompatibility({
+    datasets: BASE_DATASETS,
+    specialRules: [],
+    customConstraints: [],
+  })
+  assert.equal(preview.A.status, 'impossible')
+  assert.equal(preview.C.status, 'impossible')
+  assert.equal(preview.D.status, 'impossible')
+  assert.equal(preview.B.status, 'ok')
+  assert.equal(preview.E.status, 'ok')
+
+  // Capacity-tier 4-period block tight bottleneck (8 blocks / 9 windows = 89% under A + D + E)
+  const bigDs = {
+    student_group: [
+      { group_id: 'BG1', group_name: 'Big 1', student_count: '53', advisor: 'T1' },
+      { group_id: 'BG2', group_name: 'Big 2', student_count: '53', advisor: 'T2' },
+    ],
+    teacher: [
+      { teacher_id: 'T1', teacher_name: 'T1', role: 'Teacher' },
+      { teacher_id: 'T2', teacher_name: 'T2', role: 'Teacher' },
+    ],
+    room: [
+      { room_id: 'FL07', room_name: 'Big Lab', room_type: 'Lab', capacity: '54' },
+      { room_id: 'FR07', room_name: 'Big Theory', room_type: 'Theory', capacity: '54' },
+    ],
+    subject: [
+      { subject_id: 'L1', subject_name: 'L1', theory: '1', practice: '3', credit: '2' },
+      { subject_id: 'L2', subject_name: 'L2', theory: '1', practice: '3', credit: '2' },
+      { subject_id: 'L3', subject_name: 'L3', theory: '1', practice: '3', credit: '2' },
+      { subject_id: 'L4', subject_name: 'L4', theory: '1', practice: '3', credit: '2' },
+      { subject_id: 'ACT01', subject_name: 'Activity', theory: '0', practice: '2', credit: '0' },
+    ],
+    teach: [
+      ...['L1', 'L2', 'L3', 'L4', 'ACT01'].flatMap((sid) => [
+        { teacher_id: 'T1', subject_id: sid },
+        { teacher_id: 'T2', subject_id: sid },
+      ]),
+    ],
+    register: [
+      ...['L1', 'L2', 'L3', 'L4', 'ACT01'].flatMap((sid) => [
+        { group_id: 'BG1', subject_id: sid },
+        { group_id: 'BG2', subject_id: sid },
+      ]),
+    ],
+    timeslot: TIMESLOTS,
+  }
+
+  const tightIssues = analyzeScheduleFeasibility({
+    datasets: bigDs,
+    specialRules: ['A', 'D', 'E'],
+    customConstraints: [],
+  })
+  assert.ok(tightIssues.some((i) => i.code === 'TIGHT_LAB_BLOCK_PACKING' && i.severity === 'warning'))
+
+  const previewBeforeE = previewRuleCompatibility({
+    datasets: bigDs,
+    specialRules: ['A', 'D'],
+    customConstraints: [],
+  })
+  assert.equal(previewBeforeE.E.status, 'warning')
+})
+
+test('buildSchedulingErrorReport translates worker SIGTERM error into Thai with local fallback', () => {
+  const report = buildSchedulingErrorReport({
+    errorMessage: 'Solver worker exited with code=null signal=SIGTERM',
+    datasets: { ...BASE_DATASETS, register: [] },
+    specialRules: ['A', 'B', 'C', 'D', 'E'],
+  })
+  assert.equal(report[0].code, 'WORKER_SIGTERM')
+  assert.equal(report[0].canFallbackLocal, true)
+  assert.equal(report[0].disableSpecialRule, 'E')
+  assert.match(report[0].titleTh, /35 วินาที/)
 })
