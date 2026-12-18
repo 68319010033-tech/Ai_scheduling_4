@@ -426,7 +426,7 @@ async function handleDownloadBackendLog() {
                   <span class="font-bold text-slate-800">
                     {{ DATASET_SCHEMAS[issue.table].fileName }}
                     • {{ tr(`แถว ${issue.row + 1}`, `Row ${issue.row + 1}`) }}
-                    <span v-if="issue.fixType === 'trim'" class="font-mono"> • {{ issue.field }}</span>
+                    <span v-if="issue.fixType === 'trim' || issue.fixType === 'replace'" class="font-mono"> • {{ issue.field }}</span>
                   </span>
                 </div>
                 <p v-if="issue.fixType === 'trim'" class="mt-1 text-slate-600">
@@ -434,11 +434,11 @@ async function handleDownloadBackendLog() {
                 </p>
                 <p v-else class="mt-1 text-slate-600">{{ tr(issue.messageTh, issue.messageEn) }}</p>
                 <div class="mt-1.5 flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
-                  <span class="rounded bg-red-50 px-1.5 py-0.5 font-mono whitespace-pre-wrap text-red-800">{{ issue.fixType === 'trim'
+                  <span class="rounded bg-red-50 px-1.5 py-0.5 font-mono whitespace-pre-wrap text-red-800">{{ issue.fixType === 'trim' || issue.fixType === 'replace'
                     ? markWhitespace(issue.currentValue)
                     : issue.rowSummary || tr('(แถวว่าง)', '(blank row)') }}</span>
                   <ArrowRight class="size-3.5 text-slate-500" />
-                  <span class="rounded bg-emerald-100 px-1.5 py-0.5 font-medium whitespace-pre-wrap text-emerald-800">{{ issue.fixType === 'trim'
+                  <span class="rounded bg-emerald-100 px-1.5 py-0.5 font-medium whitespace-pre-wrap text-emerald-800">{{ issue.fixType === 'trim' || issue.fixType === 'replace'
                     ? issue.suggestedValue || tr('(ค่าว่าง)', '(empty)')
                     : issue.duplicateOfRow
                       ? tr(`ลบแถวนี้ เก็บแถว ${issue.duplicateOfRow}`, `Remove this row, keep row ${issue.duplicateOfRow}`)

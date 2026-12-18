@@ -53,6 +53,11 @@ export function describeChange(entry) {
     method = fromServer && reason.includes('header')
       ? tr('ตัดช่องว่างหัวคอลัมน์', 'Trim column header')
       : trimMethod(entry.before)
+  } else if (reason === 'NORMALIZE_ENUM_CASE') {
+    const rawBefore = String(entry.before ?? '')
+    method = rawBefore !== rawBefore.trim()
+      ? tr('ตัดช่องว่างและปรับตัวพิมพ์ให้ตรงมาตรฐาน', 'Trim spaces & normalize casing')
+      : tr('ปรับตัวพิมพ์ใหญ่–เล็กให้ตรงมาตรฐาน', 'Normalize standard casing')
   } else if (reason === 'EXACT_DUPLICATE_ROW' || (fromServer && isRow)) {
     method = tr('ลบแถวซ้ำทุกช่อง', 'Remove exact duplicate')
   } else if (reason === 'BLANK_ROW') {
