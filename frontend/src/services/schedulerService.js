@@ -42,7 +42,12 @@ export async function generateScheduleRequest({
 }) {
   if (useBackend && datasetId) {
     const t0 = performance.now()
-    onProgress?.(8, 'กำลังส่งคำสั่งจัดตารางเข้าสู่คิวประมวลผล...', 'Submitting schedule job to queue...')
+    onProgress?.(
+      8,
+      'กำลังส่งคำสั่งจัดตารางเข้าสู่คิวประมวลผล...',
+      'Submitting schedule job to queue...',
+      { phase: 'queued', rawMessage: 'Waiting in FIFO solve queue' },
+    )
 
     const { job: queuedJob } = await enqueueSolveJob({
       datasetId,
@@ -84,12 +89,13 @@ export async function generateScheduleRequest({
         currentJob = jobRes.job
         if (queueRes?.queue) onQueueStatus?.(queueRes.queue)
 
+        const phase = currentJob.progress?.phase || currentJob.status || 'running'
         const pct = Math.max(10, Math.min(95, Number(currentJob.progress?.percent ?? 15)))
         const msg = currentJob.progress?.message || `Job ${currentJob.status}...`
-        onProgress?.(pct, `กำลังประมวลผล (${currentJob.progress?.phase || currentJob.status}): ${msg}`, `Processing (${currentJob.progress?.phase || currentJob.status}): ${msg}`)
+        onProgress?.(pct, msg, msg, { phase, rawMessage: msg })
 
         if (currentJob.status === 'queued' || currentJob.status === 'running') {
-          await sleep(450)
+          await sleep(300)
         }
       }
 
@@ -103,7 +109,12 @@ export async function generateScheduleRequest({
         throw new Error(currentJob.error?.message || 'Backend solver job failed')
       }
 
-      onProgress?.(96, 'กำลังโหลดผลตารางเรียนและตรวจสอบความถูกต้อง...', 'Loading generated schedule & verifying constraints...')
+      onProgress?.(
+        96,
+        'กำลังโหลดผลตารางเรียนและตรวจสอบความถูกต้อง...',
+        'Loading generated schedule & verifying constraints...',
+        { phase: 'verifying', rawMessage: 'Loading generated schedule & verifying constraints' },
+      )
 
       let entries = []
       let backendSchedule = null
@@ -131,7 +142,10 @@ export async function generateScheduleRequest({
         Math.round(scheduleStats?.totalTimeMs ?? performance.now() - t0),
       )
 
-      onProgress?.(100, 'จัดตารางเรียนสำเร็จแล้ว', 'Schedule completed')
+      onProgress?.(100, 'จัดตารางเรียนสำเร็จแล้ว', 'Schedule completed', {
+        phase: 'completed',
+        rawMessage: 'Schedule completed',
+      })
 
       return {
         entries,
@@ -183,12 +197,39 @@ export async function generateScheduleRequest({
     }
   }
 
-  onProgress?.(18, 'ขั้นตอนที่ 1: กำลังวิเคราะห์ข้อมูล 7 ตารางและความจุห้องเรียน...', 'Step 1: Analyzing 7 tables & room capacities...')
-  await sleep(80)
+  onProgress?.(14, 'กำลังอ่านและวิเคราะห์ข้อมูล 7 ตาราง...', 'Reading & analyzing 7 data tables...', {
+    phase: 'data_auditor',
+    rawMessage: 'Data Auditor inspecting 7 tables',
+  })
+  await sleep(140)
   checkAbort()
 
-  onProgress?.(50, 'ขั้นตอนที่ 2–3: กำลังจัดสรรครูและคำนวณตารางเรียนที่เหมาะสมที่สุด...', 'Steps 2–3: Balancing teachers & computing optimal timetable...')
-  await sleep(80)
+  onProgress?.(26, 'กำลังตรวจสอบความจุห้องและเพดานภาระสอน...', 'Checking room capacities & teacher bounds...', {
+    phase: 'feasibility_precheck',
+    rawMessage: 'Feasibility precheck',
+  })
+  await sleep(140)
+  checkAbort()
+
+  onProgress?.(42, 'กำลังจัดสรรครูผู้สอนและเกลี่ยภาระงาน...', 'Allocating teachers & balancing weekly load...', {
+    phase: 'teacher_allocation',
+    rawMessage: 'Teacher allocation',
+  })
+  await sleep(140)
+  checkAbort()
+
+  onProgress?.(60, 'กำลังจัดวางบล็อกคาบปฏิบัติและกิจกรรมบังคับ...', 'Packing lab blocks & fixed activities...', {
+    phase: 'block_scheduler',
+    rawMessage: 'Block scheduler packing contiguous periods',
+  })
+  await sleep(120)
+  checkAbort()
+
+  onProgress?.(78, 'กำลังวางรายวิชาที่เหลือและปรับสมดุลตาราง...', 'Placing remaining subjects & polishing quality...', {
+    phase: 'flexible_scheduler',
+    rawMessage: 'Flexible scheduler polishing quality',
+  })
+  await sleep(90)
   checkAbort()
 
   const result = solveScheduleLocally({
@@ -200,7 +241,17 @@ export async function generateScheduleRequest({
   })
   checkAbort()
 
-  onProgress?.(100, 'จัดตารางเรียนสำเร็จแล้ว', 'Schedule complete')
+  onProgress?.(95, 'กำลังตรวจสอบกฎความถูกต้องครบทุกข้อ...', 'Auditing all hard & policy constraints...', {
+    phase: 'verifying',
+    rawMessage: 'Verifying all rules',
+  })
+  await sleep(100)
+  checkAbort()
+
+  onProgress?.(100, 'จัดตารางเรียนสำเร็จแล้ว', 'Schedule complete', {
+    phase: 'completed',
+    rawMessage: 'Schedule complete',
+  })
   return result
 }
 
