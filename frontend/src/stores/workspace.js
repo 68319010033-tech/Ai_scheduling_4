@@ -373,8 +373,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     () => isAllDatasetsLoaded.value && validationReport.value.totalCount === 0,
   )
 
+  const hasCoreTables = computed(
+    () =>
+      (datasets.value.student_group?.length || 0) > 0 &&
+      (datasets.value.teacher?.length || 0) > 0 &&
+      (datasets.value.room?.length || 0) > 0 &&
+      (datasets.value.timeslot?.length || 0) > 0,
+  )
+
   const hasSchedule = computed(
-    () => Boolean(scheduleResult.value?.entries?.length) && loadedDatasetCount.value > 0,
+    () => Boolean(scheduleResult.value?.entries?.length) && hasCoreTables.value,
   )
 
   const liveAudit = computed(() => {
