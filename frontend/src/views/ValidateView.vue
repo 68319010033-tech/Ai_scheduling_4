@@ -43,6 +43,11 @@ const review = shallowRef(null)
 const autoCard = ref(null)
 const reviewCard = ref(null)
 const auditCard = ref(null)
+const completionStackRef = ref(null)
+const saveDatasetCardRef = ref(null)
+const saveNameInputRef = ref(null)
+const datasetSaveName = ref(ws.backendDatasetName || '')
+const savedDatasetNotice = ref(null) // { name, version, cloud } | null
 const history = computed(() => [...ws.cleansingLog].reverse())
 const inspector = ref(null)
 const modalRef = ref(null)
@@ -82,17 +87,49 @@ async function jumpToIssue(issue) {
 // old row number after a manual edit, deletion or undo.
 watch(() => ws.datasets, (current) => {
   if (review.value && review.value.datasets !== current) review.value = null
+  savedDatasetNotice.value = null
 })
+
+watch(
+  () => ws.isReadyToGenerate,
+  async (ready, prevReady) => {
+    if (ready && prevReady === false) {
+      review.value = null
+      showAuditLog.value = false
+      await nextTick()
+      scrollToCompletionStack()
+    }
+  },
+)
 
 async function focusPanel(panel) {
   await nextTick()
   panel.value?.focus({ preventScroll: true })
-  panel.value?.scrollIntoView({ block: 'nearest' })
+  panel.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+
+async function scrollToCompletionStack() {
+  await nextTick()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  completionStackRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  completionStackRef.value?.focus({ preventScroll: true })
+}
+
+async function scrollToSaveDataset() {
+  await nextTick()
+  saveDatasetCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  setTimeout(() => {
+    saveNameInputRef.value?.focus()
+  }, 220)
 }
 
 function showHistory() {
   showAuditLog.value = true
-  focusPanel(auditCard)
+  if (ws.isReadyToGenerate) {
+    scrollToCompletionStack()
+  } else {
+    focusPanel(auditCard)
+  }
 }
 
 function openFixPreview(event, issue = null) {
@@ -113,14 +150,22 @@ async function closeReview() {
   else autoCard.value?.focus()
 }
 
-function confirmFix() {
+async function confirmFix() {
   if (!review.value || review.value.applied || review.value.datasets !== ws.datasets) return
   const { issue, trigger } = review.value
   const count = issue ? Number(ws.applySingleAutoFix(issue)) : ws.runAutoFixAll()
-  review.value = count
-    ? { applied: true, entries: ws.cleansingLog.slice(-count), datasets: ws.datasets, trigger }
-    : null
-  if (count) focusPanel(reviewCard)
+  if (!count) {
+    review.value = null
+    return
+  }
+  if (ws.isReadyToGenerate) {
+    review.value = null
+    showAuditLog.value = false
+    await scrollToCompletionStack()
+    return
+  }
+  review.value = { applied: true, entries: ws.cleansingLog.slice(-count), datasets: ws.datasets, trigger }
+  focusPanel(reviewCard)
 }
 
 function handleUndo() {
@@ -145,15 +190,33 @@ async function handleDownloadZip() {
   await downloadCleanedDataZip(ws.datasets, ws.cleansingLog)
 }
 
-async function handleSyncCleanedToBackend() {
-  if (!auth.isBackendSession || !ws.isReadyToGenerate) return
+async function handleSaveDatasetWithName() {
+  if (!ws.isReadyToGenerate || syncingToBackend.value) return
+  const fallbackName = tr(
+    ws.meta.termTh || 'ชุดข้อมูลตารางเรียน',
+    ws.meta.termEn || 'Cleaned Dataset',
+  )
+  const chosenName = datasetSaveName.value.trim() || fallbackName
   syncingToBackend.value = true
   try {
-    const saved = await ws.syncDatasetToBackend({ autoCleanse: true })
-    bannerMessage.value = tr(
-      `บันทึกชุดข้อมูลที่ทำความสะอาดแล้วเรียบร้อย (เวอร์ชัน ${saved.version})`,
-      `Saved clean dataset successfully (v${saved.version}).`,
-    )
+    if (auth.isBackendSession) {
+      const saved = await ws.syncDatasetToBackend({ name: chosenName, autoCleanse: true })
+      const finalName = saved?.name || chosenName
+      datasetSaveName.value = finalName
+      savedDatasetNotice.value = {
+        name: finalName,
+        version: saved?.version || 1,
+        cloud: true,
+      }
+    } else {
+      const saved = ws.saveDatasetLocal(chosenName)
+      datasetSaveName.value = saved.name
+      savedDatasetNotice.value = {
+        name: saved.name,
+        version: 1,
+        cloud: false,
+      }
+    }
   } catch (err) {
     await modalRef.value?.notify(
       err?.message || tr('ไม่สามารถบันทึกชุดข้อมูลได้ในขณะนี้', 'Could not save dataset right now.'),
@@ -209,11 +272,11 @@ async function handleDownloadBackendLog() {
       </button>
 
       <button
-        v-if="auth.isBackendSession && ws.isReadyToGenerate"
+        v-if="ws.isReadyToGenerate"
         type="button"
         class="btn-ghost"
         :disabled="syncingToBackend"
-        @click="handleSyncCleanedToBackend"
+        @click="scrollToSaveDataset"
       >
         <Loader2 v-if="syncingToBackend" class="size-4 animate-spin" />
         <Cloud v-else class="size-4 text-primary-700" />
@@ -315,11 +378,12 @@ async function handleDownloadBackendLog() {
         <div class="metric">
           <p class="text-xs font-semibold text-slate-500">{{ tr('บันทึก CLEANSING_LOG', 'Audit Log Entries') }}</p>
           <p class="metric-value text-primary-900">{{ ws.cleansingLog.length }}</p>
-          <button v-if="history.length" type="button" class="mt-1 cursor-pointer text-sm font-semibold text-primary-700 underline underline-offset-4" @click="showHistory">
-            {{ tr('ดูก่อนและหลังแก้ไข', 'Review changes') }}
-          </button>
-          <p v-else class="mt-1 text-xs text-slate-500">
-            {{ tr('ยังไม่มีรายการแก้ไข', 'No edits yet') }}
+          <p class="mt-1 text-xs text-slate-500">
+            {{
+              ws.cleansingLog.length > 0
+                ? tr(`บันทึกการแก้ไขแล้ว ${ws.cleansingLog.length} รายการ`, `${ws.cleansingLog.length} edit(s) recorded`)
+                : tr('ยังไม่มีรายการแก้ไข', 'No edits yet')
+            }}
           </p>
         </div>
       </section>
@@ -367,36 +431,11 @@ async function handleDownloadBackendLog() {
         </div>
       </section>
 
-      <!-- Issues Panel -->
-      <section v-if="ws.isAllDatasetsLoaded || ws.validationReport.totalCount || review" class="mt-5 grid gap-4 lg:grid-cols-2">
-        <!-- All Clean Banner -->
-        <div
-          v-if="ws.isAllDatasetsLoaded && !ws.validationReport.totalCount"
-          ref="autoCard"
-          tabindex="-1"
-          class="card flex min-w-0 scroll-mt-20 flex-wrap items-center gap-4"
-          :class="review ? 'flex-col justify-center text-center' : 'justify-between lg:col-span-2'"
-        >
-          <div class="flex items-center gap-3" :class="{ 'flex-col': review }">
-            <div class="icon-tile shrink-0"><CheckCircle2 class="size-5" /></div>
-            <div>
-              <p class="text-sm font-bold text-emerald-950">
-                {{ tr('ข้อมูลทั้ง 7 ตารางสะอาดและผ่านการตรวจสอบครบ 100%', 'All 7 tables passed quality audit with 0 issues') }}
-              </p>
-              <p class="text-xs text-slate-600">
-                {{ tr(`พร้อมประมวลผลจัดตาราง ${summary.totalRequiredPeriods} คาบตามเงื่อนไขที่กำหนด`, `Ready to schedule ${summary.totalRequiredPeriods} periods with your selected rules.`) }}
-              </p>
-            </div>
-          </div>
-          <button type="button" class="btn" @click="router.push('/generate')">
-            <span>{{ tr('ไปหน้าตั้งค่าและจัดตาราง AI', 'Go to AI Generate') }}</span>
-            <ArrowRight class="size-4" />
-          </button>
-        </div>
-
+      <!-- Issues Panel (Shown only while issues remain or an active fix preview is open) -->
+      <section v-if="ws.validationReport.totalCount || review" class="mt-5 grid gap-4 lg:grid-cols-2">
         <!-- Safe Auto-Fixable Panel -->
         <div
-          v-else
+          v-if="ws.validationReport.autoCount || (!review && ws.validationReport.manualCount)"
           ref="autoCard"
           tabindex="-1"
           class="card min-w-0 scroll-mt-20"
@@ -652,47 +691,204 @@ async function handleDownloadBackendLog() {
         </div>
       </section>
 
-      <!-- Cleansing Audit Log -->
-      <section ref="auditCard" tabindex="-1" class="card mt-5 scroll-mt-20">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
-            <History class="size-4 text-primary-700" />
-            <h2 class="text-sm font-bold">
-              {{ tr(`ประวัติการแก้ไขข้อมูล (${ws.cleansingLog.length} รายการ)`, `Data Cleaning History (${ws.cleansingLog.length} entries)`) }}
-            </h2>
+      <!-- 3-Card Completion Flow (Shown when all 7 tables are 100% clean) -->
+      <section
+        v-if="ws.isReadyToGenerate"
+        ref="completionStackRef"
+        tabindex="-1"
+        class="mt-6 space-y-4 scroll-mt-6 focus:outline-none"
+      >
+        <!-- Card 1: Validation 100% Success + Details & Undo -->
+        <div class="card border-emerald-200 bg-emerald-50/45">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-start gap-3">
+              <div class="icon-tile shrink-0 !bg-white">
+                <CheckCircle2 class="size-5 text-primary-700" />
+              </div>
+              <div>
+                <h2 class="text-base font-bold text-emerald-950">
+                  {{ tr('ตรวจสอบข้อมูลสำเร็จ 100%', 'Data Validation 100% Complete') }}
+                </h2>
+                <p class="mt-0.5 text-xs text-slate-600">
+                  {{
+                    tr(
+                      'ข้อมูลครบทั้ง 7 ตาราง พร้อมสำหรับจัดตารางเรียน AI',
+                      'All 7 tables are complete and ready for AI timetable scheduling.',
+                    )
+                  }}
+                </p>
+              </div>
+            </div>
           </div>
-          <div v-if="history.length" class="flex flex-wrap gap-2">
-            <button v-if="showAuditLog && ws.undoStack.length" type="button" class="btn-ghost" @click="handleUndo">
-              <Undo2 class="size-4" />{{ tr('ย้อนกลับล่าสุด', 'Undo latest') }}
-            </button>
-            <button type="button" class="btn-ghost" :aria-expanded="showAuditLog" @click="showAuditLog = !showAuditLog">
-              {{ showAuditLog ? tr('ซ่อนประวัติ', 'Hide history') : tr('ดูก่อนและหลังแก้ไข', 'Review changes') }}
-            </button>
+
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-emerald-200/70 pt-3">
+            <p class="text-xs font-semibold text-slate-700">
+              {{
+                ws.cleansingLog.length > 0
+                  ? tr(`แก้ไขแล้ว ${ws.cleansingLog.length} รายการ`, `Applied ${ws.cleansingLog.length} change(s)`)
+                  : tr('ข้อมูลสะอาดครบถ้วน ไม่พบข้อผิดพลาด', 'Data is clean — 0 issues found')
+              }}
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="history.length > 0"
+                type="button"
+                class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+                :aria-expanded="showAuditLog"
+                @click="showAuditLog = !showAuditLog"
+              >
+                <Eye class="size-3.5" />
+                <span>{{ showAuditLog ? tr('ซ่อนรายละเอียด', 'Hide Details') : tr('ดูรายละเอียด', 'View Details') }}</span>
+              </button>
+              <button
+                v-if="ws.undoStack.length > 0"
+                type="button"
+                class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs"
+                @click="handleUndo"
+              >
+                <Undo2 class="size-3.5" />
+                <span>{{ tr('ย้อนกลับ', 'Undo') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="showAuditLog && history.length > 0" class="mt-4 border-t border-emerald-200/70 pt-4">
+            <CleaningChanges :entries="history" />
           </div>
         </div>
-        <CleaningChanges v-if="showAuditLog && history.length" class="mt-4" :entries="history" />
+
+        <!-- Card 2: Optional Save Named Dataset -->
+        <div ref="saveDatasetCardRef" class="card">
+          <div class="flex items-start gap-3">
+            <div class="icon-tile shrink-0">
+              <Cloud class="size-5" />
+            </div>
+            <div class="min-w-0 flex-1">
+              <h2 class="text-base font-bold text-slate-800">
+                {{ tr('ต้องการบันทึกชุดข้อมูลนี้ไว้หรือไม่?', 'Save this dataset for later use?') }}
+              </h2>
+              <p class="mt-0.5 text-xs text-slate-600">
+                {{
+                  tr(
+                    'บันทึกเพื่อนำกลับมาใช้งานโดยไม่ต้องอัปโหลดใหม่',
+                    'Save this cleaned dataset so you can reuse it without re-uploading.',
+                  )
+                }}
+              </p>
+
+              <form class="mt-3.5" @submit.prevent="handleSaveDatasetWithName">
+                <label for="save-dataset-name" class="block text-xs font-semibold text-slate-700">
+                  {{ tr('ชื่อชุดข้อมูล', 'Dataset Name') }}
+                </label>
+                <div class="mt-1.5 flex flex-wrap items-center gap-2">
+                  <input
+                    id="save-dataset-name"
+                    ref="saveNameInputRef"
+                    v-model="datasetSaveName"
+                    type="text"
+                    class="min-w-[220px] flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm"
+                    :placeholder="tr('เช่น ภาคเรียนที่ 1 ปีการศึกษา 2569', 'e.g. Semester 1 / 2026')"
+                  />
+                  <button
+                    type="submit"
+                    class="btn min-h-10 rounded-xl px-5 text-xs"
+                    :disabled="syncingToBackend"
+                  >
+                    <Loader2 v-if="syncingToBackend" class="size-4 animate-spin" />
+                    <Cloud v-else class="size-4" />
+                    <span>{{ tr('บันทึก', 'Save') }}</span>
+                  </button>
+                </div>
+              </form>
+
+              <div
+                v-if="savedDatasetNotice"
+                role="status"
+                class="mt-2.5 flex items-center gap-1.5 text-xs font-semibold text-primary-700"
+              >
+                <CheckCircle2 class="size-4 shrink-0" />
+                <span>
+                  {{
+                    savedDatasetNotice.cloud
+                      ? tr(
+                          `บันทึกชุดข้อมูล "${savedDatasetNotice.name}" เรียบร้อยแล้ว (เวอร์ชัน ${savedDatasetNotice.version})`,
+                          `Saved dataset "${savedDatasetNotice.name}" to cloud (v${savedDatasetNotice.version}).`,
+                        )
+                      : tr(
+                          `บันทึกชุดข้อมูล "${savedDatasetNotice.name}" ลงในเครื่องเรียบร้อยแล้ว`,
+                          `Saved dataset "${savedDatasetNotice.name}" locally.`,
+                        )
+                  }}
+                </span>
+              </div>
+              <p v-else class="mt-2 text-xs text-slate-500">
+                {{ tr('สามารถข้ามขั้นตอนนี้ได้', 'You can skip this step and continue directly.') }}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Ready to Generate Action Bar -->
+        <div class="action-bar !mt-0 border-primary-700/25">
+          <div>
+            <p class="text-sm font-bold text-slate-800">
+              {{ tr('พร้อมจัดตารางเรียนแล้ว', 'Ready to generate timetable') }}
+            </p>
+            <p class="text-xs text-slate-600">
+              {{
+                tr(
+                  `${ws.loadedDatasetCount}/${DATASET_ORDER.length} ตาราง • ${summary.totalRequiredPeriods} คาบ`,
+                  `${ws.loadedDatasetCount}/${DATASET_ORDER.length} tables • ${summary.totalRequiredPeriods} periods`,
+                )
+              }}
+            </p>
+          </div>
+
+          <button type="button" class="btn" @click="router.push('/generate')">
+            <span>{{ tr('ถัดไป ตั้งค่าและจัดตาราง AI', 'Next: Configure & Run AI') }}</span>
+            <ArrowRight class="size-4" />
+          </button>
+        </div>
       </section>
 
-      <!-- Action Bar -->
-      <div class="action-bar">
-        <div>
-          <p class="text-sm font-bold text-slate-800">
-            {{
-              ws.isReadyToGenerate
-                ? tr('ข้อมูลครบ 7 ตารางและสะอาดพร้อมจัดตารางแล้ว', 'All 7 tables are clean and ready for AI scheduling')
-                : tr('กรุณาแก้รายการที่เหลือให้เรียบร้อยก่อนจัดตาราง', 'Resolve remaining validation items before scheduling')
-            }}
-          </p>
-          <p class="text-xs text-slate-600">
-            {{ tr(`นำเข้าครบ ${ws.loadedDatasetCount}/${DATASET_ORDER.length} ตาราง • คงเหลือปัญหา ${ws.validationReport.totalCount} รายการ`, `Tables ${ws.loadedDatasetCount}/${DATASET_ORDER.length} • Remaining issues: ${ws.validationReport.totalCount}`) }}
-          </p>
-        </div>
+      <!-- When still resolving issues: keep Audit Log + Bottom Status Bar -->
+      <template v-else>
+        <section v-if="history.length > 0" ref="auditCard" tabindex="-1" class="card mt-5 scroll-mt-20">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <History class="size-4 text-primary-700" />
+              <h2 class="text-sm font-bold">
+                {{ tr(`ประวัติการแก้ไขข้อมูล (${ws.cleansingLog.length} รายการ)`, `Data Cleaning History (${ws.cleansingLog.length} entries)`) }}
+              </h2>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button v-if="showAuditLog && ws.undoStack.length" type="button" class="btn-ghost" @click="handleUndo">
+                <Undo2 class="size-4" />{{ tr('ย้อนกลับล่าสุด', 'Undo latest') }}
+              </button>
+              <button type="button" class="btn-ghost" :aria-expanded="showAuditLog" @click="showAuditLog = !showAuditLog">
+                {{ showAuditLog ? tr('ซ่อนรายละเอียด', 'Hide details') : tr('ดูรายละเอียด', 'View details') }}
+              </button>
+            </div>
+          </div>
+          <CleaningChanges v-if="showAuditLog" class="mt-4" :entries="history" />
+        </section>
 
-        <button type="button" class="btn" :disabled="!ws.isReadyToGenerate" @click="router.push('/generate')">
-          <span>{{ tr('ถัดไป: ตั้งค่าเงื่อนไขและจัดตาราง', 'Next: Configure Rules & Generate') }}</span>
-          <ArrowRight class="size-4" />
-        </button>
-      </div>
+        <div class="action-bar">
+          <div>
+            <p class="text-sm font-bold text-slate-800">
+              {{ tr('กรุณาแก้รายการที่เหลือให้เรียบร้อยก่อนจัดตาราง', 'Resolve remaining validation items before scheduling') }}
+            </p>
+            <p class="text-xs text-slate-600">
+              {{ tr(`นำเข้าครบ ${ws.loadedDatasetCount}/${DATASET_ORDER.length} ตาราง • คงเหลือปัญหา ${ws.validationReport.totalCount} รายการ`, `Tables ${ws.loadedDatasetCount}/${DATASET_ORDER.length} • Remaining issues: ${ws.validationReport.totalCount}`) }}
+            </p>
+          </div>
+
+          <button type="button" class="btn" disabled>
+            <span>{{ tr('ถัดไป ตั้งค่าและจัดตาราง AI', 'Next: Configure & Run AI') }}</span>
+            <ArrowRight class="size-4" />
+          </button>
+        </div>
+      </template>
     </template>
 
     <ActionModal ref="modalRef" />

@@ -27,6 +27,7 @@ import { useAuth } from './auth.js'
 
 const SCHEDULE_SESSION_KEY = 'ai60-active-result'
 const SAVED_SCHEDULES_KEY = 'ai60-saved-results'
+const SAVED_DATASETS_KEY = 'ai60-saved-datasets'
 const SPLIT_BREAKS_KEY = 'ai60-split-breaks'
 const LOGO_STORAGE_KEY = 'ai60-institution-logo'
 
@@ -125,6 +126,25 @@ function writeStoredLogo(dataUrl) {
     else localStorage.removeItem(LOGO_STORAGE_KEY)
   } catch {
     /* ignore */
+  }
+}
+
+function readSavedDatasetsLocal() {
+  try {
+    const raw = localStorage.getItem(SAVED_DATASETS_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writeSavedDatasetsLocal(list) {
+  try {
+    localStorage.setItem(SAVED_DATASETS_KEY, JSON.stringify(list.slice(0, 12)))
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -244,6 +264,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const scheduleResult = ref(readSessionSchedule())
   const scheduleUndoStack = ref([])
   const savedSchedules = ref(readSavedSchedules())
+  const savedDatasetsLocal = ref(readSavedDatasetsLocal())
   const splitBreaks = ref(readSplitBreaks())
 
   const datasetCounts = computed(() => {
@@ -386,16 +407,46 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   /**
+   * Save current cleaned 7-table dataset locally (for Demo/Offline mode) with a custom name.
+   */
+  function saveDatasetLocal(name = '') {
+    const dsName =
+      String(name || '').trim() ||
+      backendDatasetName.value ||
+      `${meta.value.institutionTh} (${meta.value.termTh})`
+    const record = {
+      id: `local-ds-${Date.now()}`,
+      name: dsName,
+      version: 1,
+      savedAt: new Date().toISOString(),
+      datasets: cloneDatasets(datasets.value),
+      cleansingLog: [...cleansingLog.value],
+      meta: { ...meta.value },
+    }
+    savedDatasetsLocal.value = [record, ...savedDatasetsLocal.value].slice(0, 12)
+    writeSavedDatasetsLocal(savedDatasetsLocal.value)
+    backendDatasetName.value = dsName
+    return record
+  }
+
+  /**
    * Sync current cleaned 7-table workspace to Backend (`POST /api/datasets` or `PUT /api/datasets/:id`).
    */
   async function syncDatasetToBackend({ name = '', autoCleanse = true } = {}) {
     const auth = useAuth()
     if (!auth.isBackendSession) return null
     const files = serializeDatasetsToCsvMap(datasets.value)
-    const dsName = name || backendDatasetName.value || `${meta.value.institutionTh} (${meta.value.termTh})`
+    const trimmedName = String(name || '').trim()
+    const dsName =
+      trimmedName || backendDatasetName.value || `${meta.value.institutionTh} (${meta.value.termTh})`
+    const nameChanged = Boolean(trimmedName && trimmedName !== backendDatasetName.value)
 
-    if (backendDatasetId.value && backendDatasetVersion.value && !backendDatasetDirty.value) {
-      return { id: backendDatasetId.value, version: backendDatasetVersion.value }
+    if (backendDatasetId.value && backendDatasetVersion.value && !backendDatasetDirty.value && !nameChanged) {
+      return {
+        id: backendDatasetId.value,
+        version: backendDatasetVersion.value,
+        name: backendDatasetName.value || dsName,
+      }
     }
 
     if (backendDatasetId.value && backendDatasetVersion.value) {
@@ -1065,6 +1116,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     scheduleResult,
     scheduleUndoStack,
     savedSchedules,
+    savedDatasetsLocal,
     splitBreaks,
     datasetCounts,
     loadedDatasetCount,
@@ -1081,6 +1133,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     clearAllDatasets,
     loadSampleData,
     loadSampleFromBackend,
+    saveDatasetLocal,
     syncDatasetToBackend,
     refreshBackendDatasetsList,
     loadBackendDatasetById,
