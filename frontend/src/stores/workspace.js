@@ -27,6 +27,7 @@ import { useAuth } from './auth.js'
 
 const SCHEDULE_SESSION_KEY = 'ai60-active-result'
 const SAVED_SCHEDULES_KEY = 'ai60-saved-results'
+const SAVED_DATASETS_KEY = 'ai60-saved-datasets'
 const SPLIT_BREAKS_KEY = 'ai60-split-breaks'
 const LOGO_STORAGE_KEY = 'ai60-institution-logo'
 
@@ -72,24 +73,19 @@ function readSavedSchedules() {
 }
 
 function writeSavedSchedules(list) {
-  const trimmed = list.slice(0, 15)
-  try {
-    localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(trimmed))
-    return true
-  } catch {
-    // Fallback: strip optional logo data URLs from older snapshots if storage is near quota
+  const trimmed = list.slice(0, 50)
+  for (let count = trimmed.length; count >= 1; count -= 1) {
+    const slice = trimmed.slice(0, count).map((snap, idx) =>
+      idx === 0 ? snap : { ...snap, meta: { ...(snap.meta || {}), logoDataUrl: '' } },
+    )
     try {
-      const compact = trimmed.map((snap, idx) =>
-        idx === 0
-          ? snap
-          : { ...snap, meta: { ...(snap.meta || {}), logoDataUrl: '' } },
-      )
-      localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(compact))
+      localStorage.setItem(SAVED_SCHEDULES_KEY, JSON.stringify(slice))
       return true
     } catch {
-      return false
+      /* trim oldest snapshot and retry */
     }
   }
+  return false
 }
 
 function readSplitBreaks() {
@@ -126,6 +122,32 @@ function writeStoredLogo(dataUrl) {
   } catch {
     /* ignore */
   }
+}
+
+function readSavedDatasetsLocal() {
+  try {
+    const raw = localStorage.getItem(SAVED_DATASETS_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writeSavedDatasetsLocal(list) {
+  const trimmed = list.slice(0, 50)
+  for (let count = trimmed.length; count >= 1; count -= 1) {
+    const slice = trimmed.slice(0, count).map((rec, idx) =>
+      idx === 0 ? rec : { ...rec, meta: { ...(rec.meta || {}), logoDataUrl: '' } },
+    )
+    try {
+      localStorage.setItem(SAVED_DATASETS_KEY, JSON.stringify(slice))
+      return true
+    } catch {
+      /* trim oldest snapshot and retry */
+    }
+  }
+  return false
 }
 
 /**
@@ -244,6 +266,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const scheduleResult = ref(readSessionSchedule())
   const scheduleUndoStack = ref([])
   const savedSchedules = ref(readSavedSchedules())
+  const savedDatasetsLocal = ref(readSavedDatasetsLocal())
   const splitBreaks = ref(readSplitBreaks())
 
   const datasetCounts = computed(() => {
@@ -386,19 +409,130 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   /**
+   * Save current cleaned 7-table dataset locally (for Demo/Offline mode) with a custom name.
+   */
+  function saveDatasetLocal(name = '') {
+    const dsName =
+      String(name || '').trim() ||
+      backendDatasetName.value ||
+      `${meta.value.institutionTh} (${meta.value.termTh})`
+    const record = {
+      id: `local-ds-${Date.now()}`,
+      name: dsName,
+      version: 1,
+      savedAt: new Date().toISOString(),
+      datasets: cloneDatasets(datasets.value),
+      cleansingLog: [...cleansingLog.value],
+      meta: { ...meta.value },
+    }
+    savedDatasetsLocal.value = [record, ...savedDatasetsLocal.value].slice(0, 50)
+    writeSavedDatasetsLocal(savedDatasetsLocal.value)
+    backendDatasetName.value = dsName
+    return record
+  }
+
+  function loadSavedDatasetLocal(id) {
+    const found = savedDatasetsLocal.value.find((d) => d.id === id)
+    if (!found || !found.datasets) return false
+    datasets.value = cloneDatasets(found.datasets)
+    const names = {}
+    for (const key of DATASET_ORDER) names[key] = DATASET_SCHEMAS[key].fileName
+    fileNames.value = names
+    datasetFormat.value = ''
+    if (found.meta) meta.value = { ...meta.value, ...found.meta }
+    backendDatasetId.value = null
+    backendDatasetVersion.value = null
+    backendDatasetName.value = found.name || ''
+    backendDatasetDirty.value = true
+    undoStack.value = []
+    cleansingLog.value = Array.isArray(found.cleansingLog) ? [...found.cleansingLog] : []
+    scheduleResult.value = null
+    scheduleUndoStack.value = []
+    splitBreaks.value = []
+    writeSessionSchedule(null)
+    writeSplitBreaks([])
+    return true
+  }
+
+  function deleteSavedDatasetLocal(id) {
+    savedDatasetsLocal.value = savedDatasetsLocal.value.filter((d) => d.id !== id)
+    writeSavedDatasetsLocal(savedDatasetsLocal.value)
+  }
+
+  function exportSavedDatasetLocalPayload(id) {
+    const found = savedDatasetsLocal.value.find((d) => d.id === id)
+    if (!found) return null
+    return {
+      version: 2,
+      schema: 'AI60-FINAL',
+      exportedAt: new Date().toISOString(),
+      snapshotName: found.name,
+      meta: found.meta || meta.value,
+      datasets: found.datasets,
+      fileNames: {},
+      specialRules: specialRules.value,
+      customConstraints: customConstraints.value,
+      seedMode: seedMode.value,
+      fixedSeed: fixedSeed.value,
+      solveStrategy: solveStrategy.value,
+      timeLimitSec: timeLimitSec.value,
+      cleansingLog: found.cleansingLog || [],
+      scheduleResult: null,
+      splitBreaks: [],
+    }
+  }
+
+  async function exportBackendDatasetPayload(datasetId) {
+    const res = await getDatasetOnBackend(datasetId, { includeRows: true })
+    const rec = res?.dataset
+    if (!rec?.data) throw new Error('Dataset rows unavailable')
+    return {
+      version: 2,
+      schema: 'AI60-FINAL',
+      exportedAt: new Date().toISOString(),
+      snapshotName: rec.name || datasetId,
+      meta: meta.value,
+      datasets: mapBackendDataToTables(rec.data),
+      fileNames: {},
+      specialRules: specialRules.value,
+      customConstraints: customConstraints.value,
+      seedMode: seedMode.value,
+      fixedSeed: fixedSeed.value,
+      solveStrategy: solveStrategy.value,
+      timeLimitSec: timeLimitSec.value,
+      cleansingLog: mapBackendCleansingLog(rec.cleansingLog, rec.createdAt),
+      scheduleResult: null,
+      splitBreaks: [],
+    }
+  }
+
+  /**
    * Sync current cleaned 7-table workspace to Backend (`POST /api/datasets` or `PUT /api/datasets/:id`).
    */
-  async function syncDatasetToBackend({ name = '', autoCleanse = true } = {}) {
+  async function syncDatasetToBackend({ name = '', autoCleanse = true, forceCreate = false } = {}) {
     const auth = useAuth()
     if (!auth.isBackendSession) return null
     const files = serializeDatasetsToCsvMap(datasets.value)
-    const dsName = name || backendDatasetName.value || `${meta.value.institutionTh} (${meta.value.termTh})`
+    const trimmedName = String(name || '').trim()
+    const dsName =
+      trimmedName || backendDatasetName.value || `${meta.value.institutionTh} (${meta.value.termTh})`
+    const nameChanged = Boolean(trimmedName && trimmedName !== backendDatasetName.value)
 
-    if (backendDatasetId.value && backendDatasetVersion.value && !backendDatasetDirty.value) {
-      return { id: backendDatasetId.value, version: backendDatasetVersion.value }
+    if (
+      !forceCreate &&
+      backendDatasetId.value &&
+      backendDatasetVersion.value &&
+      !backendDatasetDirty.value &&
+      !nameChanged
+    ) {
+      return {
+        id: backendDatasetId.value,
+        version: backendDatasetVersion.value,
+        name: backendDatasetName.value || dsName,
+      }
     }
 
-    if (backendDatasetId.value && backendDatasetVersion.value) {
+    if (!forceCreate && backendDatasetId.value && backendDatasetVersion.value) {
       try {
         const res = await updateDatasetOnBackend(backendDatasetId.value, {
           expectedVersion: backendDatasetVersion.value,
@@ -627,7 +761,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       datasets: cloneDatasets(datasets.value),
       result: JSON.parse(JSON.stringify(scheduleResult.value)),
     }
-    savedSchedules.value = [snapshot, ...savedSchedules.value].slice(0, 15)
+    savedSchedules.value = [snapshot, ...savedSchedules.value].slice(0, 50)
     writeSavedSchedules(savedSchedules.value)
     return snapshot
   }
@@ -1065,6 +1199,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     scheduleResult,
     scheduleUndoStack,
     savedSchedules,
+    savedDatasetsLocal,
     splitBreaks,
     datasetCounts,
     loadedDatasetCount,
@@ -1081,6 +1216,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     clearAllDatasets,
     loadSampleData,
     loadSampleFromBackend,
+    saveDatasetLocal,
+    loadSavedDatasetLocal,
+    deleteSavedDatasetLocal,
+    exportSavedDatasetLocalPayload,
+    exportBackendDatasetPayload,
     syncDatasetToBackend,
     refreshBackendDatasetsList,
     loadBackendDatasetById,

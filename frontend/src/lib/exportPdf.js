@@ -227,6 +227,36 @@ function buildPageHtml({ entity, mode, entityEntries, datasets, timeslots, meta,
   `
 }
 
+async function rotateDataUrl90CCW(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onerror = () => reject(new Error('ROTATE_IMAGE_FAILED'))
+    img.onload = () => {
+      const w = img.naturalWidth || img.width
+      const h = img.naturalHeight || img.height
+      const canvas = document.createElement('canvas')
+      canvas.width = h
+      canvas.height = w
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        reject(new Error('CANVAS_UNAVAILABLE'))
+        return
+      }
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.translate(0, w)
+      ctx.rotate(-Math.PI / 2)
+      ctx.drawImage(img, 0, 0)
+      resolve({
+        dataUrl: canvas.toDataURL('image/png'),
+        width: canvas.width,
+        height: canvas.height,
+      })
+    }
+    img.src = dataUrl
+  })
+}
+
 async function waitForImages(container) {
   const imgs = [...container.querySelectorAll('img')]
   await Promise.all(
@@ -254,8 +284,10 @@ export async function exportTimetablePdf({
   meta,
   lang = 'th',
   splitBreaks = [],
+  orientation = 'landscape',
 }) {
   const isEn = lang === 'en'
+  const pdfOrientation = orientation === 'portrait' ? 'portrait' : 'landscape'
   const stage = document.createElement('div')
   stage.className = 'pdf-render-stage'
   stage.style.cssText =
@@ -264,7 +296,7 @@ export async function exportTimetablePdf({
 
   try {
     const pdf = new jsPDF({
-      orientation: 'landscape',
+      orientation: pdfOrientation,
       unit: 'mm',
       format: 'a4',
       compress: true,
@@ -276,6 +308,8 @@ export async function exportTimetablePdf({
     for (let i = 0; i < entities.length; i += 1) {
       const entity = entities[i]
       const entityEntries = getEntriesForEntity(entries, mode, entity.id)
+      // Always render the wide formal horizontal timetable layout;
+      // when Portrait paper is selected, rotate it 90° CCW so the landscape table fills the vertical A4 sheet.
       stage.innerHTML = buildPageHtml({
         entity,
         mode,
@@ -290,15 +324,24 @@ export async function exportTimetablePdf({
       await waitForImages(stage)
 
       const pageEl = stage.querySelector('.pdf-page')
-      const dataUrl = await toPng(pageEl, {
+      let finalDataUrl = await toPng(pageEl, {
         cacheBust: true,
         pixelRatio: 2,
         backgroundColor: '#ffffff',
       })
+      let imgW = pageEl.offsetWidth
+      let imgH = Math.max(1, pageEl.offsetHeight)
 
-      if (i > 0) pdf.addPage('a4', 'landscape')
+      if (pdfOrientation === 'portrait') {
+        const rotated = await rotateDataUrl90CCW(finalDataUrl)
+        finalDataUrl = rotated.dataUrl
+        imgW = rotated.width
+        imgH = Math.max(1, rotated.height)
+      }
 
-      const imgRatio = pageEl.offsetWidth / Math.max(1, pageEl.offsetHeight)
+      if (i > 0) pdf.addPage('a4', pdfOrientation)
+
+      const imgRatio = imgW / imgH
       const boxRatio = pageWidthMm / pageHeightMm
       let renderW = pageWidthMm
       let renderH = pageHeightMm
@@ -310,11 +353,11 @@ export async function exportTimetablePdf({
       const xOffset = (pageWidthMm - renderW) / 2
       const yOffset = (pageHeightMm - renderH) / 2
 
-      pdf.addImage(dataUrl, 'PNG', xOffset, yOffset, renderW, renderH, undefined, 'FAST')
+      pdf.addImage(finalDataUrl, 'PNG', xOffset, yOffset, renderW, renderH, undefined, 'FAST')
     }
 
     const pdfBlob = pdf.output('blob')
-    triggerBlobDownload(pdfBlob, `timetable-${mode}.pdf`)
+    triggerBlobDownload(pdfBlob, `timetable-${mode}-${pdfOrientation}.pdf`)
   } finally {
     if (stage.parentNode) stage.parentNode.removeChild(stage)
   }

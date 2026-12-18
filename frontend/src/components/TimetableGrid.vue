@@ -122,6 +122,12 @@ function isValidEmptyTarget(row, cell) {
   return Boolean(getSlotEval(row.day, cell.period)?.valid)
 }
 
+function isBlockedEmptyTarget(row, cell) {
+  if (!isMoving.value || cell.entry || cell.period === 5) return false
+  const ev = getSlotEval(row.day, cell.period)
+  return Boolean(ev && !ev.valid && !ev.isOrigin)
+}
+
 function line1Text(entry) {
   return entry?.subject_id || ''
 }
@@ -718,13 +724,16 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
                   pressingKey === `${row.day}:${cell.period}` ? 'cell-pressing' : '',
                   isOriginCell(cell) ? 'opacity-45 !outline !outline-2 !-outline-offset-2 !outline-dashed !outline-slate-600' : '',
                   isValidEmptyTarget(row, cell) && !isHoveredPreviewCell(row, cell)
-                    ? 'cursor-pointer !bg-emerald-50/90'
+                    ? 'cursor-pointer slot-valid-empty'
+                    : '',
+                  isBlockedEmptyTarget(row, cell) && !isHoveredPreviewCell(row, cell)
+                    ? 'cursor-not-allowed slot-blocked-empty'
                     : '',
                   isHoveredPreviewCell(row, cell) && hoveredEval?.valid
-                    ? '!bg-emerald-200/80 !outline !outline-2 !-outline-offset-2 !outline-emerald-600'
+                    ? 'slot-valid-hover'
                     : '',
                   isHoveredPreviewCell(row, cell) && hoveredEval && !hoveredEval.valid && !hoveredEval.isOrigin
-                    ? '!bg-red-100/85 !outline !outline-2 !-outline-offset-2 !outline-red-500'
+                    ? 'slot-blocked-hover'
                     : '',
                   isDragging ? 'touch-none' : '',
                 ]"
@@ -844,14 +853,27 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
                 <!-- Empty / Lunch / Drop Hint -->
                 <div
                   v-if="!cell.entry"
-                  class="flex h-full w-full items-center justify-center px-1 text-center"
+                  class="flex h-full w-full items-center justify-center px-1 py-1 text-center"
                 >
                   <span
-                    v-if="isValidEmptyTarget(row, cell) && !capturingPng"
-                    class="text-[11px] font-bold text-emerald-700"
+                    v-if="(isValidEmptyTarget(row, cell) || (isHoveredPreviewCell(row, cell) && hoveredEval?.valid)) && !capturingPng"
+                    class="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-xs"
                   >
-                    {{ tr('วางได้', 'Valid') }}
+                    <CheckCircle2 class="size-3 shrink-0" />
+                    <span>{{ tr('วางได้', 'Valid') }}</span>
                   </span>
+                  <div
+                    v-else-if="isBlockedEmptyTarget(row, cell) && !capturingPng"
+                    class="flex max-h-full w-full flex-col items-center justify-center gap-0.5 overflow-hidden px-0.5 text-center"
+                  >
+                    <span class="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-700">
+                      <AlertCircle class="size-3 shrink-0" />
+                      <span>{{ tr('วางไม่ได้', 'Blocked') }}</span>
+                    </span>
+                    <span class="line-clamp-3 w-full break-words text-[9.5px] font-medium leading-tight text-red-800">
+                      {{ tr(getSlotEval(row.day, cell.period)?.reasonTh, getSlotEval(row.day, cell.period)?.reasonEn) }}
+                    </span>
+                  </div>
                   <span
                     v-else-if="cell.period === 5"
                     class="text-xs font-bold text-slate-700"
@@ -958,5 +980,45 @@ defineExpose({ gridRootRef, tableWrapRef, cancelSelection: cancelPickup })
 .timetable-cell:focus-visible {
   outline: 2px solid #334155;
   outline-offset: -2px;
+}
+
+.slot-valid-empty {
+  background-color: #a7f3d0 !important;
+  box-shadow: inset 0 0 0 2px #10b981;
+}
+
+.slot-valid-hover {
+  background-color: #6ee7b7 !important;
+  box-shadow: inset 0 0 0 2.5px #047857;
+}
+
+.slot-blocked-empty {
+  background-color: #fee2e2 !important;
+  box-shadow: inset 0 0 0 1.5px #f87171;
+}
+
+.slot-blocked-hover {
+  background-color: #fecaca !important;
+  box-shadow: inset 0 0 0 2.5px #dc2626;
+}
+
+:global(:root[data-theme="dark"]) .slot-valid-empty {
+  background-color: rgba(16, 185, 129, 0.32) !important;
+  box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.8);
+}
+
+:global(:root[data-theme="dark"]) .slot-valid-hover {
+  background-color: rgba(16, 185, 129, 0.5) !important;
+  box-shadow: inset 0 0 0 2.5px #34d399;
+}
+
+:global(:root[data-theme="dark"]) .slot-blocked-empty {
+  background-color: rgba(239, 68, 68, 0.24) !important;
+  box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.7);
+}
+
+:global(:root[data-theme="dark"]) .slot-blocked-hover {
+  background-color: rgba(239, 68, 68, 0.4) !important;
+  box-shadow: inset 0 0 0 2.5px #f87171;
 }
 </style>

@@ -421,6 +421,23 @@ export function formatFormalCellLines(entry, mode) {
 }
 
 /**
+ * Human-friendly bilingual label for filter dropdown values (Room types & Teacher roles).
+ */
+export function formatFilterOptionLabel(mode, rawValue, isEn = false) {
+  const val = String(rawValue ?? '').trim()
+  const lower = val.toLowerCase()
+  if (mode === 'room') {
+    if (lower === 'theory') return isEn ? 'Theory Room' : 'ห้องทฤษฎี'
+    if (lower === 'lab') return isEn ? 'Lab Room' : 'ห้องปฏิบัติการ'
+  }
+  if (mode === 'teacher') {
+    if (lower === 'teacher') return isEn ? 'Teacher' : 'ครูผู้สอน'
+    if (lower === 'leader') return isEn ? 'Department Leader' : 'หัวหน้าแผนก'
+  }
+  return val
+}
+
+/**
  * Decode a PNG/JPEG base64 data URL into raw base64 string & Uint8Array for ExcelJS / docx.
  */
 export function parseImageDataUrl(dataUrl) {

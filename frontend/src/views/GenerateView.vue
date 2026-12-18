@@ -4,11 +4,9 @@ import { useRouter } from 'vue-router'
 import {
   AlertTriangle,
   ArrowRight,
-  Bookmark,
   Bot,
   CheckCircle2,
   Dices,
-  FolderClock,
   GitCompareArrows,
   Loader2,
   Play,
@@ -16,7 +14,6 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
-  Trash2,
   XCircle,
 } from 'lucide-vue-next'
 import CustomConstraintsEditor from '../components/CustomConstraintsEditor.vue'
@@ -37,7 +34,6 @@ const progressLabel = ref('')
 const queueInfo = ref(null)
 const runningBenchmark = ref(false)
 const errorMessage = ref('')
-const snapshotName = ref('')
 const showAllHardRules = ref(false)
 const showCustomEditor = ref(false)
 const modalRef = ref(null)
@@ -139,44 +135,6 @@ async function handleRunBackendBenchmark() {
   } finally {
     runningBenchmark.value = false
   }
-}
-
-async function handleSaveSnapshot() {
-  if (!ws.scheduleResult) return
-  const label =
-    snapshotName.value.trim() ||
-    tr(
-      `Seed #${ws.scheduleResult.seed} [${(ws.scheduleResult.specialRules || []).join('+') || 'H1-H10'}]`,
-      `Seed #${ws.scheduleResult.seed} [${(ws.scheduleResult.specialRules || []).join('+') || 'H1-H10'}]`,
-    )
-  ws.saveCurrentSchedule(label)
-  snapshotName.value = ''
-  await modalRef.value?.notify(
-    tr(`บันทึกชุดตาราง "${label}" ลงในประวัติเครื่องเรียบร้อยแล้ว`, `Saved snapshot "${label}" locally.`),
-    { title: tr('บันทึกตารางสำเร็จ', 'Snapshot Saved'), tone: 'primary' },
-  )
-}
-
-async function handleLoadSaved(snap) {
-  const ok = await modalRef.value?.ask(
-    tr(`ต้องการโหลดชุดตาราง "${snap.name}" กลับมาใช้งานหรือไม่?`, `Load saved snapshot "${snap.name}"?`),
-    tr('โหลดตาราง', 'Load Snapshot'),
-    { title: tr('ยืนยันการโหลดตารางที่บันทึกไว้', 'Confirm Load Snapshot') },
-  )
-  if (ok) {
-    ws.loadSavedSchedule(snap.id)
-    status.value = 'succeeded'
-    router.push('/timetable')
-  }
-}
-
-async function handleDeleteSaved(snap) {
-  const ok = await modalRef.value?.ask(
-    tr(`ต้องการลบประวัติตาราง "${snap.name}" หรือไม่?`, `Delete saved snapshot "${snap.name}"?`),
-    tr('ลบ', 'Delete'),
-    { title: tr('ยืนยันการลบประวัติตาราง', 'Confirm Delete Snapshot'), tone: 'danger' },
-  )
-  if (ok) ws.deleteSavedSchedule(snap.id)
 }
 </script>
 
@@ -588,20 +546,6 @@ async function handleDeleteSaved(snap) {
                   </li>
                 </ul>
               </div>
-
-              <!-- Save Snapshot -->
-              <div class="flex flex-wrap gap-2">
-                <input
-                  v-model="snapshotName"
-                  type="text"
-                  class="min-w-[180px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                  :placeholder="tr('ตั้งชื่อชุดตารางเพื่อบันทึกไว้เปรียบเทียบ (เช่น ภาคเรียนที่ 1 แบบที่ 1)', 'Snapshot name (e.g. Term 1 Option A)')"
-                />
-                <button type="button" class="btn-ghost min-h-9 rounded-xl px-3 py-1.5 text-xs" @click="handleSaveSnapshot">
-                  <Bookmark class="size-3.5" />
-                  <span>{{ tr('บันทึกชุดนี้', 'Save Snapshot') }}</span>
-                </button>
-              </div>
             </div>
 
             <!-- Idle -->
@@ -817,44 +761,6 @@ async function handleDeleteSaved(snap) {
               </tr>
             </tbody>
           </table>
-        </div>
-      </section>
-
-      <!-- Saved Snapshots -->
-      <section v-if="ws.savedSchedules.length > 0" class="card mt-5">
-        <div class="flex items-center gap-2">
-          <FolderClock class="size-4 text-primary-700" />
-          <h2 class="text-sm font-bold">
-            {{ tr(`ชุดตารางเรียนที่บันทึกไว้ (${ws.savedSchedules.length})`, `Saved Snapshots (${ws.savedSchedules.length})`) }}
-          </h2>
-        </div>
-
-        <div class="mt-3 grid gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-          <div
-            v-for="snap in ws.savedSchedules"
-            :key="snap.id"
-            class="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-3"
-          >
-            <div class="min-w-0">
-              <p class="truncate text-sm font-bold text-slate-800">{{ snap.name }}</p>
-              <p class="text-[11px] text-slate-500">
-                Seed #{{ snap.result?.seed }} • {{ snap.result?.entries?.length || 0 }} {{ tr('คาบ', 'periods') }}
-              </p>
-            </div>
-            <div class="flex shrink-0 items-center gap-1">
-              <button type="button" class="btn-ghost min-h-8 rounded-lg px-2.5 py-1 text-xs" @click="handleLoadSaved(snap)">
-                {{ tr('โหลด', 'Load') }}
-              </button>
-              <button
-                type="button"
-                class="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                :aria-label="tr('ลบชุดที่บันทึก', 'Delete snapshot')"
-                @click="handleDeleteSaved(snap)"
-              >
-                <Trash2 class="size-3.5" />
-              </button>
-            </div>
-          </div>
         </div>
       </section>
     </template>

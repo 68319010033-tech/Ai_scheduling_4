@@ -125,7 +125,7 @@ function openScopeModal(format) {
   scopeModal.value?.open(format)
 }
 
-async function handleScopedExport({ format, mode, entities }) {
+async function handleScopedExport({ format, mode, entities, orientation = 'landscape' }) {
   if (!ws.scheduleResult) return
   busyFormat.value = format
   try {
@@ -139,6 +139,7 @@ async function handleScopedExport({ format, mode, entities }) {
       lang: lang.value,
       seed: ws.scheduleResult.seed,
       splitBreaks: ws.splitBreaks,
+      orientation,
     }
     if (format === 'excel') await exportTimetableExcel(payload)
     else if (format === 'word') await exportTimetableWord(payload)
